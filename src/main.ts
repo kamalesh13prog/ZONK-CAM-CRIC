@@ -3,6 +3,7 @@ import { DEFAULT_GRAPHICS_QUALITY, DEFAULT_TIME_OF_DAY } from './core/config';
 import { CricketEngine } from './engine/CricketEngine';
 import { AssetStudioModal } from './ui/AssetStudioModal';
 import { BroadcastChrome } from './ui/BroadcastChrome';
+import { HomeScreen, type QuickMatchDraft } from './ui/HomeScreen';
 import { MatchHud } from './ui/MatchHud';
 import { StadiumHud } from './ui/StadiumHud';
 import { ScorecardModal } from './ui/ScorecardModal';
@@ -33,6 +34,63 @@ async function bootstrap(): Promise<void> {
   const assetStudio = new AssetStudioModal(hudRoot);
   let teamsModal!: TeamSelectionModal;
   let tournamentModal!: TournamentModal;
+  let chrome!: BroadcastChrome;
+  let pendingQuickDraft: QuickMatchDraft | null = null;
+  let settingsVisible = false;
+  let hud!: StadiumHud;
+  let matchHud!: MatchHud;
+
+  const homeScreen = new HomeScreen(hudRoot, {
+    onOpenTournament: () => {
+      void tournamentModal.open();
+    },
+    onOpenSettings: () => {
+      settingsVisible = !settingsVisible;
+      hud.setPanelVisible(settingsVisible);
+    },
+    onOpenAssetStudio: () => {
+      assetStudio.open();
+    },
+    onOpenTeamsForQuickMatch: (draft) => {
+      pendingQuickDraft = draft;
+      teamsModal.open();
+    },
+    onStartPractice: () => {
+      activeTrnMatch = null;
+      pendingQuickDraft = null;
+      homeScreen.enterMatchView();
+      chrome.setMatchChromeVisible(true);
+      matchHud.setVisible(true);
+      engine.startPracticeMode();
+    },
+    onConfirmMatchStart: (draft, batFirst, bowlFirst) => {
+      activeTrnMatch = null;
+      pendingQuickDraft = null;
+      squadManager.setFormat(draft.format);
+      squadManager.setBattingTeam(batFirst);
+      squadManager.setBowlingTeam(bowlFirst);
+      const style = squadManager.getActiveBowlerDeliveryStyle(bowlFirst);
+      void engine.setTimeOfDay(draft.timeOfDay);
+      engine.setDifficulty(draft.difficulty);
+      engine.setControlMode(draft.controlMode);
+      engine.applyMatchTeams(batFirst, bowlFirst, draft.format, style);
+      chrome.setFixtureTeams(batFirst, bowlFirst, draft.format);
+      chrome.setMatchChromeVisible(true);
+      homeScreen.enterMatchView();
+      matchHud.updateBowlingStyle(style);
+      matchHud.setVisible(true);
+      engine.startMatch();
+    },
+    onReturnHomeFromMatch: () => {
+      activeTrnMatch = null;
+      matchHud.setVisible(false);
+      chrome.setMatchChromeVisible(false);
+      hud.setPanelVisible(false);
+      settingsVisible = false;
+      engine.returnToHome();
+    },
+  });
+  homeScreen.setLoadingProgress(28, 'Initializing 3D stadium engine…');
   const scorecardModal = new ScorecardModal(hudRoot, {
     onGetSnapshot: () => engine.getScoreSnapshot(),
     onGetCommentary: () => engine.getCommentaryFeed(),
@@ -81,7 +139,7 @@ async function bootstrap(): Promise<void> {
     }
     return line;
   };
-  const matchHud = new MatchHud(hudRoot, {
+  matchHud = new MatchHud(hudRoot, {
     onBowl: () => engine.bowlNextBall(),
     onShot: (shot) => engine.playShot(shot),
     onToggleBowlingStyle: () => {
@@ -97,7 +155,7 @@ async function bootstrap(): Promise<void> {
     onDeclareTest: () => engine.declareTestInnings(),
   });
 
-  const hud = new StadiumHud(
+  hud = new StadiumHud(
     hudRoot,
     DEFAULT_GRAPHICS_QUALITY,
     DEFAULT_TIME_OF_DAY,
@@ -152,10 +210,9 @@ async function bootstrap(): Promise<void> {
     },
   );
   // Start with the technical Settings drawer collapsed cleanly inside ▸ Settings
-  let settingsVisible = false;
   hud.setPanelVisible(false);
 
-  const chrome = new BroadcastChrome(hudRoot, {
+  chrome = new BroadcastChrome(hudRoot, {
     onToggleAudio: () => {
       void engine.toggleAudio();
     },
@@ -172,6 +229,9 @@ async function bootstrap(): Promise<void> {
     onToggleTournament: () => {
       tournamentModal.toggle();
     },
+    onGoHome: () => {
+      homeScreen.requestHomeExit();
+    },
     onToggleFullscreen: () => {
       if (!document.fullscreenElement) {
         void document.documentElement.requestFullscreen().catch(() => {});
@@ -180,6 +240,8 @@ async function bootstrap(): Promise<void> {
       }
     },
     onPlayAction: () => {
+      homeScreen.enterMatchView();
+      chrome.setMatchChromeVisible(true);
       matchHud.setVisible(true);
       engine.startMatch();
     },
@@ -188,6 +250,8 @@ async function bootstrap(): Promise<void> {
       matchHud.updateBowlingStyle(next);
     },
   });
+  // Strictly hide match chrome on startup so the user ALWAYS lands on the Home Screen!
+  chrome.setMatchChromeVisible(false);
 
   teamsModal = new TeamSelectionModal(hudRoot, {
     onApplyMatch: (batId, bowlId, format) => {
@@ -195,7 +259,13 @@ async function bootstrap(): Promise<void> {
       const style = squadManager.getActiveBowlerDeliveryStyle(bowlId);
       engine.applyMatchTeams(batId, bowlId, format, style);
       chrome.setFixtureTeams(batId, bowlId, format);
-      chrome.hideReadyCard();
+      // Route Quick Match flow through the official Toss confirmation screen!
+      if (pendingQuickDraft || homeScreen.getScreen() !== 'match') {
+        homeScreen.showToss(batId, bowlId, format);
+        return;
+      }
+      chrome.setMatchChromeVisible(true);
+      homeScreen.enterMatchView();
       matchHud.updateBowlingStyle(style);
       matchHud.setVisible(true);
       engine.startMatch();
@@ -220,7 +290,8 @@ async function bootstrap(): Promise<void> {
       };
       engine.applyMatchTeams(batFirst, bowlFirst, fixture.format, style);
       chrome.setFixtureTeams(batFirst, bowlFirst, fixture.format);
-      chrome.hideReadyCard();
+      chrome.setMatchChromeVisible(true);
+      homeScreen.enterMatchView();
       matchHud.updateBowlingStyle(style);
       matchHud.setVisible(true);
       engine.startMatch();
@@ -394,13 +465,17 @@ async function bootstrap(): Promise<void> {
   });
 
   try {
+    homeScreen.setLoadingProgress(55, 'Loading international players & stadium…');
     const caps = await engine.initialize();
+    homeScreen.setLoadingProgress(85, 'Preparing broadcast lighting & cameras…');
     const batId = squadManager.getBattingTeamId();
     const bowlId = squadManager.getBowlingTeamId();
     const savedFmt = squadManager.getFormat();
     const bowlStyle = squadManager.getActiveBowlerDeliveryStyle(bowlId);
     engine.applyMatchTeams(batId, bowlId, savedFmt, bowlStyle);
+    engine.setShowcaseMode(true);
     hud.updateCapabilities(caps);
+    homeScreen.setCapabilities(caps);
     hud.setActiveQuality(engine.getQuality());
     hud.setActiveTimeOfDay(engine.getTimeOfDay());
     hud.setActiveCameraView(engine.getCameraView());
@@ -408,10 +483,14 @@ async function bootstrap(): Promise<void> {
     chrome.setFixtureTeams(batId, bowlId, savedFmt);
     chrome.updateScoreSummary(engine.getScoreSnapshot().bestRuns);
     hud.setPostFxEnabled(engine.isPostFxEnabled());
+    homeScreen.setLoadingProgress(100, 'Ready!');
+    // ALWAYS land on the MAIN HOME SCREEN — never auto-start a match!
+    window.setTimeout(() => homeScreen.showHome(), 260);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Unable to initialize 3D rendering engine.';
     hud.showFatalError(message);
+    homeScreen.showHome();
     console.error('[ZONK CAM CRICKET 3D] Bootstrap error:', error);
   }
 
@@ -442,6 +521,7 @@ async function bootstrap(): Promise<void> {
     matchHud.dispose();
     assetStudio.dispose();
     chrome.dispose();
+    homeScreen.dispose();
     hud.dispose();
     engine.dispose();
   });

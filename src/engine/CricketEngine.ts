@@ -153,6 +153,7 @@ export class CricketEngine {
   private lastTimestamp = 0;
   private elapsedSeconds = 0;
   private matchActive = false;
+  private showcaseMode = true;
   private frameAccumulator = 0;
   private frameCount = 0;
   private currentPixelRatio = 1;
@@ -195,6 +196,17 @@ export class CricketEngine {
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.target.copy(CAMERA_PRESETS.field.target);
     this.controls.update();
+    // Subtle cinematic stadium orbit while on the Home / Menu screens (zero extra renderers!)
+    if (this.showcaseMode && !this.matchActive && !this.transition && this.currentView !== 'ball' && this.currentView !== 'bat') {
+      const ang = this.elapsedSeconds * 0.085;
+      this.camera.position.set(
+        Math.sin(ang) * 44,
+        15.5 + Math.sin(this.elapsedSeconds * 0.22) * 1.4,
+        Math.cos(ang) * 48,
+      );
+      this.controls.target.set(0, 2.2, -4);
+      this.camera.lookAt(0, 2.2, -4);
+    }
 
     // User dragging or zooming cancels automatic camera transition immediately
     this.controls.addEventListener('start', this.handleUserCameraStart);
@@ -289,7 +301,33 @@ export class CricketEngine {
   }
 
   startMatch(): void {
+    this.showcaseMode = false;
     this.matchActive = true;
+    this.setCameraView('field', false);
+    this.stadium.gameplay.startMatch();
+  }
+
+  setShowcaseMode(active: boolean): void {
+    this.showcaseMode = active;
+    if (active) {
+      this.matchActive = false;
+      this.transition = null;
+      this.stadium.gameplay.stopHighlightReplay();
+    }
+  }
+
+  returnToHome(): void {
+    this.matchActive = false;
+    this.showcaseMode = true;
+    this.stadium.gameplay.stopHighlightReplay();
+    this.stadium.gameplay.setControlMode('human_bat_ai_bowl');
+    this.transition = null;
+  }
+
+  startPracticeMode(): void {
+    this.showcaseMode = false;
+    this.matchActive = true;
+    this.stadium.gameplay.setControlMode('human_bat_ai_bowl');
     this.setCameraView('field', false);
     this.stadium.gameplay.startMatch();
   }
@@ -441,6 +479,17 @@ export class CricketEngine {
       this.camera.position.copy(pose.position);
       this.controls.target.copy(pose.target);
       this.controls.update();
+    // Subtle cinematic stadium orbit while on the Home / Menu screens (zero extra renderers!)
+    if (this.showcaseMode && !this.matchActive && !this.transition && this.currentView !== 'ball' && this.currentView !== 'bat') {
+      const ang = this.elapsedSeconds * 0.085;
+      this.camera.position.set(
+        Math.sin(ang) * 44,
+        15.5 + Math.sin(this.elapsedSeconds * 0.22) * 1.4,
+        Math.cos(ang) * 48,
+      );
+      this.controls.target.set(0, 2.2, -4);
+      this.camera.lookAt(0, 2.2, -4);
+    }
       return;
     }
 
@@ -589,13 +638,14 @@ export class CricketEngine {
     else if (key === '8') this.setCameraView('ball');
     else if (key === '9') this.setCameraView('bat');
     else if (key === ' ') {
+      if (!this.matchActive) return;
       event.preventDefault();
       this.bowlNextBall();
-    } else if (key === 'q') this.playShot('defensive');
-    else if (key === 'w') this.playShot('straight_drive');
-    else if (key === 'e') this.playShot('cover_drive');
-    else if (key === 's') this.playShot('pull_shot');
-    else if (key === 'd') this.playShot('cut_shot');
+    } else if (key === 'q') { if (this.matchActive) this.playShot('defensive'); }
+    else if (key === 'w') { if (this.matchActive) this.playShot('straight_drive'); }
+    else if (key === 'e') { if (this.matchActive) this.playShot('cover_drive'); }
+    else if (key === 's') { if (this.matchActive) this.playShot('pull_shot'); }
+    else if (key === 'd') { if (this.matchActive) this.playShot('cut_shot'); }
     else if (key === 'm') void this.setTimeOfDay('morning');
     else if (key === 'a') void this.setTimeOfDay('afternoon');
     else if (key === 'n') void this.setTimeOfDay('night');
@@ -636,6 +686,17 @@ export class CricketEngine {
     }
 
     this.controls.update();
+    // Subtle cinematic stadium orbit while on the Home / Menu screens (zero extra renderers!)
+    if (this.showcaseMode && !this.matchActive && !this.transition && this.currentView !== 'ball' && this.currentView !== 'bat') {
+      const ang = this.elapsedSeconds * 0.085;
+      this.camera.position.set(
+        Math.sin(ang) * 44,
+        15.5 + Math.sin(this.elapsedSeconds * 0.22) * 1.4,
+        Math.cos(ang) * 48,
+      );
+      this.controls.target.set(0, 2.2, -4);
+      this.camera.lookAt(0, 2.2, -4);
+    }
     const isBall = this.currentView === 'ball' && this.ballScene !== null;
     const isBat = this.currentView === 'bat' && this.batScene !== null;
     if (isBall) {
