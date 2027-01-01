@@ -1,0 +1,584 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  DEFAULT_GRAPHICS_QUALITY,
+  DEFAULT_TIME_OF_DAY,
+  GRAPHICS_PRESETS,
+} from '@/core/config';
+import { EventBus } from '@/core/events';
+import { localStore } from '@/core/storage';
+import type {
+  CrowdReaction,
+  EngineCapabilities,
+  GraphicsQuality,
+  GraphicsSettings,
+  MatchFormat,
+  RendererPreference,
+  RuntimeMetrics,
+  StadiumCameraView,
+  TimeOfDayPreset,
+} from '@/core/types';
+import { assetRegistry } from '@/assets/assetStore';
+import type { CricketAnimationState } from '@/assets/types';
+import { CrowdAudio, type CrowdAudioState } from '@/audio/CrowdAudio';
+import {
+  createPostProcessingManager,
+  type PostProcessingHandle,
+} from '@/graphics/PostProcessingManager';
+import { buildStadiumScene, type StadiumSceneHandle } from '@/stadium/StadiumScene';
+import {
+  buildBallPreviewScene,
+  type BallPreviewSceneHandle,
+} from '@/gameplay/BallPreviewScene';
+import {
+  buildBatPreviewScene,
+  type BatPreviewSceneHandle,
+} from '@/gameplay/BatPreviewScene';
+import type { PlayerGender } from '@/players/physiques';
+import { createRenderer, type UnifiedRenderer } from './createRenderer';
+
+export interface EngineEvents {
+  capabilities: EngineCapabilities;
+  metrics: RuntimeMetrics;
+  qualityChanged: GraphicsQuality;
+  timeOfDayChanged: TimeOfDayPreset;
+  cameraViewChanged: StadiumCameraView;
+  kitFormatChanged: MatchFormat;
+  squadGenderChanged: PlayerGender;
+  postFxChanged: boolean;
+  audioChanged: CrowdAudioState;
+}
+
+interface CameraPresetPose {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+}
+
+const PREF_STORAGE_KEY = 'renderer-preference-v2';
+
+const CAMERA_PRESETS: Record<StadiumCameraView, CameraPresetPose> = {
+  field: {
+    // Low broadcast behind-the-batter camera looking straight down the pitch toward pavilion & sight screen
+    position: new THREE.Vector3(0.18, 2.85, 15.6),
+    target: new THREE.Vector3(0.0, 2.4, -30.0),
+  },
+  overview: {
+    position: new THREE.Vector3(104, 72, 138),
+    target: new THREE.Vector3(0, 5, -4),
+  },
+  pavilion: {
+    position: new THREE.Vector3(0, 16.5, -76),
+    target: new THREE.Vector3(0, 1.6, 10),
+  },
+  bowler: {
+    position: new THREE.Vector3(0, 2.5, -23.5),
+    target: new THREE.Vector3(0, 1.1, 12),
+  },
+  player: {
+    // Tight close-up inspection framing the striker crease (orbit 360° around target)
+    position: new THREE.Vector3(1.55, 1.55, 6.25),
+    target: new THREE.Vector3(-0.36, 1.12, 8.75),
+  },
+  ball: {
+    position: new THREE.Vector3(0.0, 0.35, 3.05),
+    target: new THREE.Vector3(0.0, 0.0, 0.0),
+  },
+  bat: {
+    position: new THREE.Vector3(0.0, 0.92, 2.55),
+    target: new THREE.Vector3(0.0, 0.72, 0.0),
+  },
+};
+
+interface CameraTransition {
+  startPos: THREE.Vector3;
+  startTarget: THREE.Vector3;
+  endPos: THREE.Vector3;
+  endTarget: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+}
+
+/**
+ * Core rendering engine orchestrating the Three.js WebGPU/WebGL renderer,
+ * OrbitControls, smooth stadium camera transitions, Morning/Afternoon/Night
+ * lighting, crowd reactions, adaptive resolution, metrics reporting,
+ * and lifecycle disposal.
+ */
+export class CricketEngine {
+  readonly events = new EventBus<EngineEvents>();
+
+  private readonly canvas: HTMLCanvasElement;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly audio = new CrowdAudio();
+  private stadium: StadiumSceneHandle;
+  private ballScene: BallPreviewSceneHandle | null = null;
+  private batScene: BatPreviewSceneHandle | null = null;
+  private skeletonOverlay = false;
+  private controls: OrbitControls;
+  private renderer: UnifiedRenderer | null = null;
+  private postProcessing: PostProcessingHandle | null = null;
+  private capabilities: EngineCapabilities | null = null;
+
+  private graphics: GraphicsSettings = { ...GRAPHICS_PRESETS[DEFAULT_GRAPHICS_QUALITY] };
+  private timeOfDay: TimeOfDayPreset = DEFAULT_TIME_OF_DAY;
+  private kitFormat: MatchFormat = 'T20';
+  private postFxEnabled = true;
+  private currentView: StadiumCameraView = 'field';
+  private transition: CameraTransition | null = null;
+  private preferWebGPU = true;
+
+  private rafId: number | null = null;
+  private lastTimestamp = 0;
+  private elapsedSeconds = 0;
+  private frameAccumulator = 0;
+  private frameCount = 0;
+  private currentPixelRatio = 1;
+  private adaptiveScale = 1.0;
+  private disposed = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.camera = new THREE.PerspectiveCamera(
+      48,
+      window.innerWidth / Math.max(window.innerHeight, 1),
+      0.5,
+      650,
+    );
+    this.camera.position.copy(CAMERA_PRESETS.field.position);
+
+    this.stadium = buildStadiumScene(this.graphics, this.timeOfDay);
+
+    this.controls = new OrbitControls(this.camera, this.canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.06;
+    this.controls.minDistance = 1.8;
+    this.controls.maxDistance = 240;
+    this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.controls.target.copy(CAMERA_PRESETS.field.target);
+    this.controls.update();
+
+    // User dragging or zooming cancels automatic camera transition immediately
+    this.controls.addEventListener('start', this.handleUserCameraStart);
+  }
+
+  async initialize(): Promise<EngineCapabilities> {
+    await assetRegistry.initialize();
+
+    // Bump storage key default to night broadcast on first load after visual upgrade
+    const saved = await localStore.get<RendererPreference>(PREF_STORAGE_KEY);
+    if (saved) {
+      this.preferWebGPU = saved.preferWebGPU;
+      if (saved.graphics && GRAPHICS_PRESETS[saved.graphics.quality]) {
+        this.graphics = { ...GRAPHICS_PRESETS[saved.graphics.quality] };
+        this.stadium.applyGraphicsSettings(this.graphics);
+      }
+      if (saved.timeOfDay && ['morning', 'afternoon', 'night'].includes(saved.timeOfDay)) {
+        this.timeOfDay = saved.timeOfDay;
+        this.stadium.setTimeOfDay(this.timeOfDay, true);
+      }
+    }
+
+    const caps = await this.rebuildRenderer();
+
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('pointerdown', this.handleFirstGesture, { once: true });
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+
+    this.events.emit('audioChanged', this.audio.getState());
+
+    this.lastTimestamp = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+
+    return caps;
+  }
+
+  getQuality(): GraphicsQuality {
+    return this.graphics.quality;
+  }
+
+  getTimeOfDay(): TimeOfDayPreset {
+    return this.timeOfDay;
+  }
+
+  getCameraView(): StadiumCameraView {
+    return this.currentView;
+  }
+
+  getKitFormat(): MatchFormat {
+    return this.kitFormat;
+  }
+
+  setKitFormat(format: MatchFormat): void {
+    this.kitFormat = format;
+    this.stadium.setKitFormat(format);
+    this.ballScene?.setKitFormat(format);
+    this.events.emit('kitFormatChanged', format);
+  }
+
+  isSkeletonOverlayVisible(): boolean {
+    return this.skeletonOverlay;
+  }
+
+  getSquadGender(): PlayerGender {
+    return this.stadium.getSquadGender();
+  }
+
+  setSquadGender(gender: PlayerGender): void {
+    this.stadium.setSquadGender(gender);
+    this.events.emit('squadGenderChanged', gender);
+  }
+
+  triggerAnimationState(state: CricketAnimationState): void {
+    this.stadium.triggerAnimationState(state);
+  }
+
+  isPostFxEnabled(): boolean {
+    return this.postFxEnabled;
+  }
+
+  togglePostFx(): void {
+    this.postFxEnabled = !this.postFxEnabled;
+    this.syncPostProcessing();
+    this.events.emit('postFxChanged', this.postFxEnabled);
+  }
+
+  toggleSkeletonOverlay(): boolean {
+    this.skeletonOverlay = !this.skeletonOverlay;
+    this.stadium.setSkeletonVisible(this.skeletonOverlay);
+    return this.skeletonOverlay;
+  }
+
+  getCapabilities(): EngineCapabilities | null {
+    return this.capabilities;
+  }
+
+  private syncPostProcessing(): void {
+    // Only run the expensive full-scene planar Reflector when camera is actually near the pavilion!
+    const allowPlanar =
+      Boolean(this.renderer && !this.renderer.isWebGPURenderer) &&
+      this.graphics.enablePlanarReflection &&
+      this.currentView === 'pavilion';
+    this.stadium.setPlanarReflectionActive(allowPlanar);
+    this.postProcessing?.updateState({
+      graphics: this.graphics,
+      timeOfDay: this.timeOfDay,
+      cameraView: this.currentView,
+      postFxEnabled: this.postFxEnabled,
+    });
+  }
+
+  async setQuality(quality: GraphicsQuality): Promise<void> {
+    const preset = GRAPHICS_PRESETS[quality];
+    this.graphics = { ...preset };
+    this.adaptiveScale = 1.0;
+
+    if (this.renderer) {
+      this.renderer.shadowMap.enabled = preset.shadowsEnabled;
+      this.renderer.toneMappingExposure = this.stadium.getTargetExposure();
+      this.stadium.applyGraphicsSettings(this.graphics);
+      this.applyViewportAndResolution();
+    } else {
+      this.stadium.applyGraphicsSettings(this.graphics);
+    }
+
+    this.events.emit('qualityChanged', quality);
+    this.syncPostProcessing();
+    await this.persistPreferences();
+  }
+
+  async setTimeOfDay(preset: TimeOfDayPreset): Promise<void> {
+    this.timeOfDay = preset;
+    this.stadium.setTimeOfDay(preset, false);
+    this.syncPostProcessing();
+    this.events.emit('timeOfDayChanged', preset);
+    await this.persistPreferences();
+  }
+
+  setCameraView(view: StadiumCameraView, instant = false): void {
+    const pose = CAMERA_PRESETS[view];
+    this.currentView = view;
+    if (view === 'ball' && !this.ballScene) {
+      // Open Ball Inspection showing classic crimson Test Red by default (or live format)
+      this.ballScene = buildBallPreviewScene('TEST');
+    }
+    if (view === 'bat' && !this.batScene) {
+      this.batScene = buildBatPreviewScene();
+    }
+    this.syncPostProcessing();
+    this.events.emit('cameraViewChanged', view);
+
+    if (instant) {
+      this.transition = null;
+      this.camera.position.copy(pose.position);
+      this.controls.target.copy(pose.target);
+      this.controls.update();
+      return;
+    }
+
+    this.transition = {
+      startPos: this.camera.position.clone(),
+      startTarget: this.controls.target.clone(),
+      endPos: pose.position.clone(),
+      endTarget: pose.target.clone(),
+      elapsed: 0,
+      duration: 0.95,
+    };
+  }
+
+  triggerCrowdReaction(reaction: CrowdReaction): void {
+    this.stadium.triggerCrowdReaction(reaction);
+    void this.audio.enable().then((ok) => {
+      if (ok) {
+        this.audio.triggerReaction(reaction);
+      }
+      this.events.emit('audioChanged', this.audio.getState());
+    });
+  }
+
+  getAudioState(): CrowdAudioState {
+    return this.audio.getState();
+  }
+
+  async toggleAudio(): Promise<void> {
+    const state = this.audio.getState();
+    if (!state.enabled) {
+      await this.audio.enable();
+      this.audio.setMuted(false);
+    } else {
+      this.audio.setMuted(!state.muted);
+    }
+    this.events.emit('audioChanged', this.audio.getState());
+  }
+
+  setAudioVolume(volume: number): void {
+    this.audio.setVolume(volume);
+    if (!this.audio.getState().enabled) {
+      void this.audio.enable().then(() => {
+        this.events.emit('audioChanged', this.audio.getState());
+      });
+      return;
+    }
+    this.events.emit('audioChanged', this.audio.getState());
+  }
+
+  async toggleBackend(): Promise<EngineCapabilities> {
+    this.preferWebGPU = !this.preferWebGPU;
+    const caps = await this.rebuildRenderer();
+    await this.persistPreferences();
+    return caps;
+  }
+
+  resetCamera(): void {
+    this.setCameraView('field', false);
+  }
+
+  private async persistPreferences(): Promise<void> {
+    await localStore.set<RendererPreference>(PREF_STORAGE_KEY, {
+      preferWebGPU: this.preferWebGPU,
+      graphics: this.graphics,
+      timeOfDay: this.timeOfDay,
+    });
+  }
+
+  private async rebuildRenderer(): Promise<EngineCapabilities> {
+    if (this.postProcessing) {
+      this.postProcessing.dispose();
+      this.postProcessing = null;
+    }
+    if (this.renderer) {
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+
+    const { renderer, capabilities } = await createRenderer({
+      canvas: this.canvas,
+      graphics: this.graphics,
+      preferWebGPU: this.preferWebGPU,
+    });
+
+    this.renderer = renderer;
+    this.capabilities = capabilities;
+    this.postProcessing = createPostProcessingManager(
+      renderer,
+      this.stadium.scene,
+      this.camera,
+      renderer.rawWebGLRenderer,
+    );
+    this.adaptiveScale = 1.0;
+    this.applyViewportAndResolution();
+    this.syncPostProcessing();
+    this.events.emit('capabilities', capabilities);
+    return capabilities;
+  }
+
+  private applyViewportAndResolution(): void {
+    if (!this.renderer) return;
+    const width = Math.max(window.innerWidth, 1);
+    const height = Math.max(window.innerHeight, 1);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+
+    const baseDpr = Math.min(window.devicePixelRatio || 1, this.graphics.pixelRatioCap);
+    this.currentPixelRatio = Math.max(0.75, baseDpr * this.adaptiveScale);
+    this.renderer.setPixelRatio(this.currentPixelRatio);
+    this.renderer.setSize(width, height, false);
+    this.postProcessing?.resize(width, height, this.currentPixelRatio);
+  }
+
+  private readonly handleUserCameraStart = (): void => {
+    this.transition = null;
+  };
+
+  private readonly handleFirstGesture = (): void => {
+    if (!this.audio.getState().enabled) {
+      void this.audio.enable().then(() => {
+        this.events.emit('audioChanged', this.audio.getState());
+      });
+    }
+  };
+
+  private readonly handleResize = (): void => {
+    this.applyViewportAndResolution();
+  };
+
+  private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === 'r') this.resetCamera();
+    else if (key === '1') this.setCameraView('field');
+    else if (key === '2') this.setCameraView('overview');
+    else if (key === '3') this.setCameraView('pavilion');
+    else if (key === '4') this.setCameraView('bowler');
+    else if (key === '5') this.setCameraView('player');
+    else if (key === '8') this.setCameraView('ball');
+    else if (key === '9') this.setCameraView('bat');
+    else if (key === 'm') void this.setTimeOfDay('morning');
+    else if (key === 'a') void this.setTimeOfDay('afternoon');
+    else if (key === 'n') void this.setTimeOfDay('night');
+    else if (key === 'p') this.togglePostFx();
+    else if (key === 'c') this.triggerCrowdReaction('cheer');
+    else if (key === 'v') this.triggerCrowdReaction('celebration');
+    else if (key === 'u') void this.toggleAudio();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (!document.hidden) {
+      this.lastTimestamp = performance.now();
+    }
+  };
+
+  private readonly loop = (timestamp: number): void => {
+    if (this.disposed) return;
+
+    const rawDt = (timestamp - this.lastTimestamp) / 1000;
+    this.lastTimestamp = timestamp;
+    const dt = Math.min(Math.max(rawDt, 0), 0.1);
+    this.elapsedSeconds += dt;
+
+    if (this.transition) {
+      this.transition.elapsed += dt;
+      const u = Math.min(1, this.transition.elapsed / this.transition.duration);
+      // Smooth cubic ease-in-out
+      const ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      this.camera.position.lerpVectors(this.transition.startPos, this.transition.endPos, ease);
+      this.controls.target.lerpVectors(
+        this.transition.startTarget,
+        this.transition.endTarget,
+        ease,
+      );
+      if (u >= 1) {
+        this.transition = null;
+      }
+    }
+
+    this.controls.update();
+    const isBall = this.currentView === 'ball' && this.ballScene !== null;
+    const isBat = this.currentView === 'bat' && this.batScene !== null;
+    if (isBall) {
+      this.ballScene!.update(this.elapsedSeconds, dt);
+    } else if (isBat) {
+      this.batScene!.update(this.elapsedSeconds, dt);
+    } else {
+      this.stadium.update(this.elapsedSeconds, dt);
+    }
+    this.audio.update(dt);
+
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = isBall || isBat ? 1.08 : this.stadium.getTargetExposure();
+      const activeScene = isBall
+        ? this.ballScene!.scene
+        : isBat
+          ? this.batScene!.scene
+          : this.stadium.scene;
+      if (this.postProcessing) {
+        this.postProcessing.render(activeScene);
+      } else {
+        this.renderer.render(activeScene, this.camera);
+      }
+    }
+
+    this.frameCount += 1;
+    this.frameAccumulator += rawDt;
+
+    if (this.frameAccumulator >= 0.5 && this.renderer) {
+      const avgFrameSec = this.frameAccumulator / Math.max(this.frameCount, 1);
+      const fps = avgFrameSec > 0 ? 1 / avgFrameSec : 0;
+
+      if (this.graphics.adaptiveResolution) {
+        if (fps < 42 && this.adaptiveScale > 0.72) {
+          this.adaptiveScale = Math.max(0.72, this.adaptiveScale - 0.08);
+          this.applyViewportAndResolution();
+        } else if (fps > 56 && this.adaptiveScale < 1.0) {
+          this.adaptiveScale = Math.min(1.0, this.adaptiveScale + 0.04);
+          this.applyViewportAndResolution();
+        }
+      }
+
+      const frameMetrics = this.renderer.getFrameMetrics();
+      this.events.emit('metrics', {
+        fps,
+        frameTimeMs: avgFrameSec * 1000,
+        drawCalls: frameMetrics.drawCalls,
+        triangles: frameMetrics.triangles,
+        geometries: frameMetrics.geometries,
+        textures: frameMetrics.textures,
+        pixelRatio: this.currentPixelRatio,
+        elapsedSeconds: this.elapsedSeconds,
+        crowdCount: this.stadium.getCrowdCount(),
+      });
+
+      this.frameCount = 0;
+      this.frameAccumulator = 0;
+    }
+
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.controls.removeEventListener('start', this.handleUserCameraStart);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('pointerdown', this.handleFirstGesture);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.audio.dispose();
+    this.controls.dispose();
+    this.postProcessing?.dispose();
+    this.postProcessing = null;
+    this.ballScene?.dispose();
+    this.ballScene = null;
+    this.batScene?.dispose();
+    this.batScene = null;
+    this.stadium.dispose();
+    this.renderer?.dispose();
+    this.renderer = null;
+    this.events.clear();
+  }
+}

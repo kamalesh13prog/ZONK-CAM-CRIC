@@ -1,0 +1,22 @@
+{
+  "name": "zonk-cam-cricket-3d",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ZONK CAM CRICKET 3D — WebGPU + Three.js 3D International Cricket Simulator",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.175.0",
+    "@webgpu/types": "^0.1.56",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

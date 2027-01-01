@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "description": "Static GLB/GLTF assets placed under /public/assets/. Real rigged Indian cricket player & MRF cricket bat are preloaded automatically at startup.",
+  "categories": {
+    "players": "/assets/players/",
+    "animations": "/assets/animations/",
+    "equipment": "/assets/equipment/",
+    "stadium": "/assets/stadium/",
+    "environment": "/assets/environment/",
+    "teams": "/assets/teams/"
+  },
+  "assets": [
+    {
+      "id": "static_player_indian_rigged",
+      "name": "Indian Cricket Player Rigged",
+      "fileName": "indian_cricket_player_rigged.glb",
+      "category": "players",
+      "url": "/assets/players/indian_cricket_player_rigged.glb",
+      "teamId": "IND",
+      "format": "T20",
+      "gender": "male"
+    },
+    {
+      "id": "static_equipment_mrf_bat",
+      "name": "MRF Cricket Bat",
+      "fileName": "mrf_cricket_bat_sports.glb",
+      "category": "equipment",
+      "url": "/assets/equipment/mrf_cricket_bat_sports.glb"
+    }
+  ],
+  "defaultAssignments": {
+    "players": {
+      "striker": "static_player_indian_rigged",
+      "nonstriker": "static_player_indian_rigged",
+      "bowler": "static_player_indian_rigged",
+      "wicketkeeper": "static_player_indian_rigged",
+      "fielder_cover": "static_player_indian_rigged",
+      "fielder_midoff": "static_player_indian_rigged",
+      "fielder_midon": "static_player_indian_rigged",
+      "umpire": "static_player_indian_rigged"
+    },
+    "equipment": {
+      "bat": "static_equipment_mrf_bat"
+    },
+    "stadium": {},
+    "environment": {},
+    "teams": {
+      "IND": "static_player_indian_rigged"
+    },
+    "animations": {}
+  }
+}
