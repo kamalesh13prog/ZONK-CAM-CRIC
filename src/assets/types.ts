@@ -43,12 +43,14 @@ export type CricketAnimationState =
   | 'cover_drive'
   | 'straight_drive'
   | 'pull_shot'
+  | 'cut_shot'
   | 'hook_shot'
   | 'sweep'
   | 'reverse_sweep'
   | 'lofted_shot'
   | 'follow_through'
   | 'bowling'
+  | 'bowling_spin'
   | 'catching'
   | 'throwing'
   | 'diving'
@@ -69,12 +71,14 @@ export const CRICKET_ANIMATION_STATES: ReadonlyArray<{
   { id: 'cover_drive', label: 'Cover Drive', loop: false },
   { id: 'straight_drive', label: 'Straight Drive', loop: false },
   { id: 'pull_shot', label: 'Pull Shot', loop: false },
+  { id: 'cut_shot', label: 'Cut Shot', loop: false },
   { id: 'hook_shot', label: 'Hook Shot', loop: false },
   { id: 'sweep', label: 'Sweep Shot', loop: false },
   { id: 'reverse_sweep', label: 'Reverse Sweep', loop: false },
   { id: 'lofted_shot', label: 'Lofted Shot', loop: false },
   { id: 'follow_through', label: 'Follow Through', loop: false },
-  { id: 'bowling', label: 'Bowling', loop: false },
+  { id: 'bowling', label: 'Bowling (Pace)', loop: false },
+  { id: 'bowling_spin', label: 'Bowling (Spin)', loop: false },
   { id: 'catching', label: 'Catching / Keeper', loop: true },
   { id: 'throwing', label: 'Throwing', loop: false },
   { id: 'diving', label: 'Diving', loop: false },

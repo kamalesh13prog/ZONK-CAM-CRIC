@@ -7,6 +7,7 @@ export interface BroadcastChromeHandlers {
   onToggleAssetStudio: () => void;
   onToggleFullscreen: () => void;
   onPlayAction: () => void;
+  onTogglePaceSpin?: () => void;
 }
 
 /**
@@ -21,6 +22,8 @@ export class BroadcastChrome {
   private readonly root: HTMLElement;
   private readonly wrapper: HTMLDivElement;
   private readonly fixtureEl: HTMLDivElement;
+  private readonly bestLabelEl: HTMLSpanElement;
+  private readonly bestEl: HTMLElement;
   private readonly cardEl: HTMLElement;
   private readonly resumeBtn: HTMLButtonElement;
   private readonly tabWebcamBtn: HTMLButtonElement;
@@ -86,7 +89,7 @@ export class BroadcastChrome {
 
       <footer class="bc-bottombar">
         <div class="bc-bottom-left">
-          <span>Pace → Spin</span>
+          <button type="button" class="bc-text-btn" data-el="pace-spin-btn">Pace → Spin</button>
           <button type="button" class="bc-text-btn" data-el="how-btn">Match Menu</button>
         </div>
         <div class="bc-bottom-right">
@@ -99,6 +102,8 @@ export class BroadcastChrome {
     `;
 
     this.fixtureEl = this.wrapper.querySelector('[data-el="fixture"]') as HTMLDivElement;
+    this.bestLabelEl = this.wrapper.querySelector('.bc-best span') as HTMLSpanElement;
+    this.bestEl = this.wrapper.querySelector('.bc-best strong') as HTMLElement;
     this.cardEl = this.wrapper.querySelector('[data-el="ready-card"]') as HTMLElement;
     this.resumeBtn = this.wrapper.querySelector('[data-el="resume"]') as HTMLButtonElement;
     this.tabWebcamBtn = this.wrapper.querySelector('[data-el="tab-webcam"]') as HTMLButtonElement;
@@ -112,6 +117,7 @@ export class BroadcastChrome {
     this.settingsBtn = this.wrapper.querySelector('[data-el="settings-btn"]') as HTMLButtonElement;
     this.studioBtn = this.wrapper.querySelector('[data-el="studio-btn"]') as HTMLButtonElement;
     const howBtn = this.wrapper.querySelector('[data-el="how-btn"]') as HTMLButtonElement;
+    const paceSpinBtn = this.wrapper.querySelector('[data-el="pace-spin-btn"]') as HTMLButtonElement;
 
     this.resumeBtn.addEventListener('click', this.handleResume);
     this.tabWebcamBtn.addEventListener('click', this.handleSelectWebcam);
@@ -121,6 +127,7 @@ export class BroadcastChrome {
     this.settingsBtn.addEventListener('click', this.handleToggleSettings);
     this.studioBtn.addEventListener('click', this.handleOpenStudio);
     howBtn.addEventListener('click', this.handleToggleCard);
+    paceSpinBtn.addEventListener('click', this.handlePaceSpin);
     window.addEventListener('keydown', this.handleEscape);
 
     this.root.appendChild(this.wrapper);
@@ -169,6 +176,10 @@ export class BroadcastChrome {
 
   private readonly handleOpenStudio = (): void => {
     this.handlers.onToggleAssetStudio();
+  };
+
+  private readonly handlePaceSpin = (): void => {
+    this.handlers.onTogglePaceSpin?.();
   };
 
   private readonly handleToggleSettings = (): void => {
@@ -233,6 +244,16 @@ export class BroadcastChrome {
   updateAudioState(state: CrowdAudioState): void {
     const active = state.enabled && !state.muted;
     this.soundBtn.textContent = active ? '🔊' : '🔇';
+  }
+
+  updateScoreSummary(bestRuns: number, liveSummary?: string): void {
+    if (liveSummary) {
+      this.bestLabelEl.textContent = `Live · Best ${bestRuns}`;
+      this.bestEl.textContent = liveSummary;
+    } else {
+      this.bestLabelEl.textContent = 'Personal best';
+      this.bestEl.textContent = `${bestRuns} runs`;
+    }
   }
 
   dispose(): void {

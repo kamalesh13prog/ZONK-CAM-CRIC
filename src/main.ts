@@ -3,6 +3,7 @@ import { DEFAULT_GRAPHICS_QUALITY, DEFAULT_TIME_OF_DAY } from './core/config';
 import { CricketEngine } from './engine/CricketEngine';
 import { AssetStudioModal } from './ui/AssetStudioModal';
 import { BroadcastChrome } from './ui/BroadcastChrome';
+import { MatchHud } from './ui/MatchHud';
 import { StadiumHud } from './ui/StadiumHud';
 
 async function bootstrap(): Promise<void> {
@@ -15,6 +16,15 @@ async function bootstrap(): Promise<void> {
 
   const engine = new CricketEngine(canvas);
   const assetStudio = new AssetStudioModal(hudRoot);
+  const matchHud = new MatchHud(hudRoot, {
+    onBowl: () => engine.bowlNextBall(),
+    onShot: (shot) => engine.playShot(shot),
+    onToggleBowlingStyle: () => {
+      const next = engine.toggleBowlingStyle();
+      matchHud.updateBowlingStyle(next);
+    },
+    onNextInningsOrRestart: () => engine.startSecondInningsOrRestart(),
+  });
 
   const hud = new StadiumHud(
     hudRoot,
@@ -93,8 +103,12 @@ async function bootstrap(): Promise<void> {
       }
     },
     onPlayAction: () => {
-      engine.setCameraView('field', false);
-      engine.triggerCrowdReaction('cheer');
+      matchHud.setVisible(true);
+      engine.startMatch();
+    },
+    onTogglePaceSpin: () => {
+      const next = engine.toggleBowlingStyle();
+      matchHud.updateBowlingStyle(next);
     },
   });
 
@@ -136,6 +150,17 @@ async function bootstrap(): Promise<void> {
     chrome.updateAudioState(state);
   });
 
+  engine.events.on('scoreChanged', (snap) => {
+    chrome.updateScoreSummary(
+      snap.bestRuns,
+      `${snap.battingTeam} ${snap.runs}/${snap.wickets} (${snap.oversText})`,
+    );
+  });
+
+  engine.events.on('gameplayUiChanged', (state) => {
+    matchHud.update(state);
+  });
+
   try {
     const caps = await engine.initialize();
     hud.updateCapabilities(caps);
@@ -144,6 +169,7 @@ async function bootstrap(): Promise<void> {
     hud.setActiveCameraView(engine.getCameraView());
     hud.setActiveKitFormat(engine.getKitFormat());
     chrome.setKitFormat(engine.getKitFormat());
+    chrome.updateScoreSummary(engine.getScoreSnapshot().bestRuns);
     hud.setPostFxEnabled(engine.isPostFxEnabled());
   } catch (error) {
     const message =
@@ -164,6 +190,7 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener('beforeunload', () => {
     window.removeEventListener('keydown', onStudioHotkey);
+    matchHud.dispose();
     assetStudio.dispose();
     chrome.dispose();
     hud.dispose();

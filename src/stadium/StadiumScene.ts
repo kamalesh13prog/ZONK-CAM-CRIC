@@ -3,6 +3,11 @@ import type { CricketAnimationState } from '@/assets/types';
 import type { CrowdReaction, GraphicsSettings, MatchFormat, TimeOfDayPreset } from '@/core/types';
 import { buildStadiumEnvironment } from '@/environment/StadiumEnvironment';
 import { LIGHTING_PRESETS } from '@/environment/lightingPresets';
+import {
+  GameplayController,
+  type GameplayUiState,
+} from '@/gameplay/GameplayController';
+import type { MatchScoreSnapshot } from '@/gameplay/MatchEngine';
 import { buildEnvironmentalEffects } from '@/graphics/EnvironmentalEffects';
 import { buildPitchPlayers } from '@/players/PitchPlayersManager';
 import type { PlayerGender } from '@/players/physiques';
@@ -29,6 +34,10 @@ export interface StadiumSceneHandle {
   applyGraphicsSettings(settings: GraphicsSettings): void;
   setPlanarReflectionActive(active: boolean): void;
   setShadowMapSize(size: number): void;
+  gameplay: GameplayController;
+  onScoreChanged: ((snapshot: MatchScoreSnapshot) => void) | null;
+  onGameplayUiChanged: ((state: GameplayUiState) => void) | null;
+  onAutoCameraEvent: ((kind: 'hit_track' | 'boundary_cam' | 'reset_field') => void) | null;
   update(elapsedSeconds: number, dt: number): void;
   dispose(): void;
 }
@@ -80,6 +89,53 @@ export function buildStadiumScene(
   fx.setTimeOfDay(initialTimeOfDay);
   scene.add(fx.group);
 
+  let onScoreChangedCb: ((snapshot: MatchScoreSnapshot) => void) | null = null;
+  let onGameplayUiChangedCb: ((state: GameplayUiState) => void) | null = null;
+  let onAutoCameraEventCb: ((kind: 'hit_track' | 'boundary_cam' | 'reset_field') => void) | null = null;
+
+  const formatLabel = (fmt: MatchFormat) =>
+    fmt === 'T20' ? 'T20I' : fmt === 'ODI' ? 'ODI' : 'TEST';
+
+  // Phase 2: Realistic Live Cricket Gameplay Controller
+  const gameplay = new GameplayController('T20', {
+    triggerBatterShot: (shot) => players.triggerBatterShot(shot),
+    triggerBowlerAction: (style) => players.triggerBowlerAction(style),
+    setBowlerPositionZ: (z, running, speed) => players.setBowlerPositionZ(z, running, speed),
+    resetBowlerPosition: () => players.resetBowlerPosition(),
+    triggerFielderReaction: () => players.triggerFielderReaction(),
+    triggerKeeperCatch: () => players.triggerKeeperCatch(),
+    triggerStumpsShatter: () => field.triggerStumpsShatter(),
+    resetStumps: () => field.resetStumps(),
+    triggerCrowdReaction: (reaction) => {
+      crowd.triggerReaction(reaction);
+      fx.triggerCelebrationBurst(reaction);
+      if (reaction === 'celebration') {
+        players.triggerCelebration();
+      }
+    },
+    onScoreChanged: (snap) => {
+      structure.updateScoreboard({
+        runs: snap.runs,
+        wickets: snap.wickets,
+        oversText: snap.oversText,
+        formatLabel: formatLabel(snap.format),
+        statusLine: snap.resultText
+          ? snap.resultText.toUpperCase()
+          : snap.lastEvent
+            ? snap.lastEvent.label.toUpperCase()
+            : undefined,
+      });
+      onScoreChangedCb?.(snap);
+    },
+    onUiStateChanged: (state) => {
+      onGameplayUiChangedCb?.(state);
+    },
+    onAutoCameraEvent: (kind) => {
+      onAutoCameraEventCb?.(kind);
+    },
+  });
+  scene.add(gameplay.group);
+
   // Ensure initial preset scalars apply immediately on frame 0
   const initCfg = LIGHTING_PRESETS[initialTimeOfDay];
   structure.applyLightingScalars({
@@ -124,6 +180,7 @@ export function buildStadiumScene(
     },
     setKitFormat(format: MatchFormat): void {
       players.setKitFormat(format);
+      gameplay.setFormat(format);
     },
     getSquadGender(): PlayerGender {
       return players.getSquadGender();
@@ -168,6 +225,25 @@ export function buildStadiumScene(
     setShadowMapSize(size: number): void {
       environment.setShadowMapSize(size);
     },
+    gameplay,
+    get onScoreChanged() {
+      return onScoreChangedCb;
+    },
+    set onScoreChanged(cb) {
+      onScoreChangedCb = cb;
+    },
+    get onGameplayUiChanged() {
+      return onGameplayUiChangedCb;
+    },
+    set onGameplayUiChanged(cb) {
+      onGameplayUiChangedCb = cb;
+    },
+    get onAutoCameraEvent() {
+      return onAutoCameraEventCb;
+    },
+    set onAutoCameraEvent(cb) {
+      onAutoCameraEventCb = cb;
+    },
     update(elapsedSeconds: number, dt: number): void {
       environment.update(elapsedSeconds, dt, (scalars) => {
         structure.applyLightingScalars(scalars);
@@ -176,9 +252,11 @@ export function buildStadiumScene(
       structure.update(elapsedSeconds, dt);
       crowd.update(elapsedSeconds, dt);
       players.update(elapsedSeconds, dt);
+      gameplay.update(dt);
       fx.update(elapsedSeconds, dt);
     },
     dispose(): void {
+      gameplay.dispose();
       field.dispose();
       structure.dispose();
       crowd.dispose();

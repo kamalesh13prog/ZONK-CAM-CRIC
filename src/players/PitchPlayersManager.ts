@@ -30,7 +30,9 @@ export interface PitchPlayersHandle {
   getSquadGender(): PlayerGender;
   triggerAnimationState(state: CricketAnimationState, slot?: PlayerSlotId): void;
   triggerBatterShot(shot: CricketAnimationState): void;
-  triggerBowlerAction(): void;
+  triggerBowlerAction(style?: 'pace' | 'spin'): void;
+  setBowlerPositionZ(z: number, running?: boolean, speedScale?: number): void;
+  resetBowlerPosition(): void;
   triggerFielderReaction(): void;
   triggerKeeperCatch(): void;
   setRunnerSpeed(speedMetersPerSec: number): void;
@@ -513,8 +515,31 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       striker.anim.setBaseState('batting_stance');
       striker.anim.playState(shot, 0.16);
     },
-    triggerBowlerAction(): void {
-      activeEntries.get('bowler')?.anim.playState('bowling', 0.18);
+    triggerBowlerAction(style: 'pace' | 'spin' = 'pace'): void {
+      const bowler = activeEntries.get('bowler');
+      if (!bowler) return;
+      bowler.anim.setBaseState('idle');
+      bowler.anim.setSpeed(style === 'spin' ? 1.0 : 1.15);
+      bowler.anim.playState(style === 'spin' ? 'bowling_spin' : 'bowling', 0.14);
+    },
+    setBowlerPositionZ(z: number, running = false, speedScale = 1.2): void {
+      const bowler = activeEntries.get('bowler');
+      if (!bowler) return;
+      bowler.root.position.z = z;
+      if (running) {
+        const animState: CricketAnimationState = speedScale > 1.0 ? 'run' : 'walk';
+        bowler.anim.setBaseState(animState);
+        bowler.anim.setSpeed(speedScale);
+        bowler.anim.playState(animState, 0.16);
+      }
+    },
+    resetBowlerPosition(): void {
+      const bowler = activeEntries.get('bowler');
+      if (!bowler) return;
+      bowler.root.position.set(bowler.slot.pos[0], bowler.slot.pos[1], bowler.slot.pos[2]);
+      bowler.anim.setSpeed(1.0);
+      bowler.anim.setBaseState('idle');
+      bowler.anim.playState('idle', 0.25);
     },
     triggerFielderReaction(): void {
       for (const id of ['fielder_cover', 'fielder_midoff', 'fielder_midon'] as PlayerSlotId[]) {

@@ -542,10 +542,19 @@ export function createAdvertisingBoardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Crisp giant stadium video scoreboard display texture. */
+export interface ScoreboardDisplayData {
+  runs: number;
+  wickets: number;
+  oversText: string;
+  formatLabel: string;
+  statusLine?: string;
+}
+
+/** Crisp giant stadium video scoreboard display texture (supports live match score updates!). */
 export function drawScoreboardCanvas(
   canvas: HTMLCanvasElement,
   preset: TimeOfDayPreset,
+  score?: ScoreboardDisplayData,
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -571,27 +580,33 @@ export function drawScoreboardCanvas(
   ctx.textBaseline = 'middle';
   ctx.fillText('ZONK CAM INTERNATIONAL OVAL', w * 0.5, h * 0.16);
 
+  const runsVal = score ? `${score.runs}/${score.wickets}` : '0';
+  const formatTxt = score?.formatLabel ?? 'T20I';
+  const oversTxt = score ? `${score.oversText} OVERS` : '0.0 OVERS';
+  const wktTxt = score ? `${score.wickets} WICKET${score.wickets === 1 ? '' : 'S'}` : '0 WICKETS';
+
   // Big bold numeric score panel
   ctx.fillStyle = '#ffffff';
-  ctx.font = '900 164px "Segoe UI", system-ui, sans-serif';
+  ctx.font = score ? '900 120px "Segoe UI", system-ui, sans-serif' : '900 164px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('0', w * 0.14, h * 0.52);
+  ctx.fillText(runsVal, w * 0.07, h * 0.52);
 
   ctx.fillStyle = '#e2e8f0';
-  ctx.font = '800 54px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('RUNS', w * 0.36, h * 0.44);
+  ctx.font = '800 46px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText('RUNS', score ? w * 0.44 : w * 0.36, h * 0.43);
 
   ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 28px "Cascadia Mono", Consolas, monospace';
-  ctx.fillText('T20I · 0.0 OVERS · 0 WICKETS', w * 0.36, h * 0.59);
+  ctx.font = score ? '600 22px "Cascadia Mono", Consolas, monospace' : '600 28px "Cascadia Mono", Consolas, monospace';
+  ctx.fillText(`${formatTxt} · ${oversTxt} · ${wktTxt}`, score ? w * 0.44 : w * 0.36, h * 0.58);
 
   // Bottom bar
   const label =
-    preset === 'morning'
+    score?.statusLine ??
+    (preset === 'morning'
       ? 'MORNING SESSION · FRESH CONDITIONS'
       : preset === 'afternoon'
         ? 'AFTERNOON SESSION · CLEAR SKIES'
-        : 'NIGHT MATCH · FLOODLIGHTS ON · LIVE';
+        : 'NIGHT MATCH · FLOODLIGHTS ON · LIVE');
   ctx.fillStyle = '#b8ff38';
   ctx.textAlign = 'center';
   ctx.font = '700 28px "Cascadia Mono", Consolas, monospace';

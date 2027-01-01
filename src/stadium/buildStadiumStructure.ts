@@ -13,6 +13,7 @@ import {
   createSightScreenTexture,
   createVolumetricBeamTexture,
   drawScoreboardCanvas,
+  type ScoreboardDisplayData,
 } from '@/graphics/proceduralTextures';
 import { STADIUM_DIMS } from './constants';
 
@@ -31,6 +32,7 @@ export interface StadiumStructureHandle {
   setVolumetricsEnabled(enabled: boolean): void;
   setPlanarReflectionActive(active: boolean): void;
   setTimeOfDayVisuals(preset: TimeOfDayPreset): void;
+  updateScoreboard(score: ScoreboardDisplayData): void;
   applyLightingScalars(params: {
     floodlightsActive: number;
     floodlightLightIntensity: number;
@@ -887,6 +889,8 @@ export function buildStadiumStructure(
   let boardScrollEnabled = true;
   let volumetricsEnabled = true;
   let lastBeamOpacity = 0;
+  let currentPreset: TimeOfDayPreset = initialTimeOfDay;
+  let lastScore: ScoreboardDisplayData | undefined;
 
   return {
     group,
@@ -904,7 +908,13 @@ export function buildStadiumStructure(
       planarReflector.visible = active;
     },
     setTimeOfDayVisuals(preset: TimeOfDayPreset): void {
-      drawScoreboardCanvas(scoreboardData.canvas, preset);
+      currentPreset = preset;
+      drawScoreboardCanvas(scoreboardData.canvas, preset, lastScore);
+      scoreboardData.texture.needsUpdate = true;
+    },
+    updateScoreboard(score: ScoreboardDisplayData): void {
+      lastScore = score;
+      drawScoreboardCanvas(scoreboardData.canvas, currentPreset, score);
       scoreboardData.texture.needsUpdate = true;
     },
     applyLightingScalars(params): void {

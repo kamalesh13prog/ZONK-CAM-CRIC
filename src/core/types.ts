@@ -9,7 +9,17 @@ export type RenderBackend = 'webgpu' | 'webgl2' | 'webgl';
 
 export type TimeOfDayPreset = 'morning' | 'afternoon' | 'night';
 
-export type StadiumCameraView = 'field' | 'overview' | 'pavilion' | 'bowler' | 'player' | 'ball' | 'bat';
+export type StadiumCameraView =
+  | 'field'
+  | 'overview'
+  | 'pavilion'
+  | 'bowler'
+  | 'player'
+  | 'batsman'
+  | 'ball_track'
+  | 'boundary'
+  | 'ball'
+  | 'bat';
 
 export type CrowdReaction = 'ambient' | 'cheer' | 'celebration';
 

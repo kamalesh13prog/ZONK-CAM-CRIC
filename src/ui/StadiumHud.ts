@@ -139,6 +139,9 @@ export class StadiumHud {
                 <button type="button" class="p2-pill" data-view="pavilion">Pav</button>
                 <button type="button" class="p2-pill" data-view="bowler">Bowl</button>
                 <button type="button" class="p2-pill" data-view="player">Close</button>
+                <button type="button" class="p2-pill" data-view="batsman">Batter</button>
+                <button type="button" class="p2-pill" data-view="ball_track">Track</button>
+                <button type="button" class="p2-pill" data-view="boundary">Bound</button>
                 <button type="button" class="p2-pill" data-view="ball">Ball</button>
                 <button type="button" class="p2-pill" data-view="bat">Bat</button>
               </div>

@@ -26,6 +26,9 @@ import {
   type PostProcessingHandle,
 } from '@/graphics/PostProcessingManager';
 import { buildStadiumScene, type StadiumSceneHandle } from '@/stadium/StadiumScene';
+import type { GameplayUiState } from '@/gameplay/GameplayController';
+import type { MatchScoreSnapshot } from '@/gameplay/MatchEngine';
+import type { BattingShotType, BowlingStyle } from '@/physics/CricketBallPhysics';
 import {
   buildBallPreviewScene,
   type BallPreviewSceneHandle,
@@ -47,6 +50,8 @@ export interface EngineEvents {
   squadGenderChanged: PlayerGender;
   postFxChanged: boolean;
   audioChanged: CrowdAudioState;
+  scoreChanged: MatchScoreSnapshot;
+  gameplayUiChanged: GameplayUiState;
 }
 
 interface CameraPresetPose {
@@ -78,6 +83,21 @@ const CAMERA_PRESETS: Record<StadiumCameraView, CameraPresetPose> = {
     // Tight close-up inspection framing the striker crease (orbit 360° around target)
     position: new THREE.Vector3(1.55, 1.55, 6.25),
     target: new THREE.Vector3(-0.36, 1.12, 8.75),
+  },
+  batsman: {
+    // Over-the-shoulder batsman eye-line looking straight down the pitch at the bowler
+    position: new THREE.Vector3(-0.62, 1.82, 11.4),
+    target: new THREE.Vector3(-0.1, 1.1, -12.0),
+  },
+  ball_track: {
+    // Dynamic ball-tracking broadcast camera (follows live ball position in loop)
+    position: new THREE.Vector3(4.5, 5.2, 16.5),
+    target: new THREE.Vector3(0.0, 0.8, 0.0),
+  },
+  boundary: {
+    // Sweeping boundary rope camera for dramatic 4s & 6s
+    position: new THREE.Vector3(38.0, 7.5, -36.0),
+    target: new THREE.Vector3(0.0, 1.2, 0.0),
   },
   ball: {
     position: new THREE.Vector3(0.0, 0.35, 3.05),
@@ -130,6 +150,7 @@ export class CricketEngine {
   private rafId: number | null = null;
   private lastTimestamp = 0;
   private elapsedSeconds = 0;
+  private matchActive = false;
   private frameAccumulator = 0;
   private frameCount = 0;
   private currentPixelRatio = 1;
@@ -147,6 +168,22 @@ export class CricketEngine {
     this.camera.position.copy(CAMERA_PRESETS.field.position);
 
     this.stadium = buildStadiumScene(this.graphics, this.timeOfDay);
+    this.stadium.onScoreChanged = (snap) => {
+      this.events.emit('scoreChanged', snap);
+    };
+    this.stadium.onGameplayUiChanged = (state) => {
+      this.events.emit('gameplayUiChanged', state);
+    };
+    this.stadium.onAutoCameraEvent = (kind) => {
+      if (!this.matchActive) return;
+      if (kind === 'hit_track') {
+        this.setCameraView('ball_track', false);
+      } else if (kind === 'boundary_cam') {
+        this.setCameraView('boundary', false);
+      } else if (kind === 'reset_field' && (this.currentView === 'ball_track' || this.currentView === 'boundary')) {
+        this.setCameraView('field', false);
+      }
+    };
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
@@ -231,6 +268,43 @@ export class CricketEngine {
 
   triggerAnimationState(state: CricketAnimationState): void {
     this.stadium.triggerAnimationState(state);
+  }
+
+  startMatch(): void {
+    this.matchActive = true;
+    this.setCameraView('field', false);
+    this.stadium.gameplay.startMatch();
+  }
+
+  startSecondInningsOrRestart(): void {
+    this.matchActive = true;
+    const status = this.stadium.gameplay.match.getSnapshot().status;
+    if (status === 'innings_break') {
+      this.stadium.gameplay.startSecondInnings();
+    } else {
+      this.stadium.gameplay.startMatch();
+    }
+  }
+
+  bowlNextBall(): void {
+    this.matchActive = true;
+    this.stadium.gameplay.bowlNextBall();
+  }
+
+  playShot(shot: BattingShotType): void {
+    this.stadium.gameplay.playShot(shot);
+  }
+
+  toggleBowlingStyle(): BowlingStyle {
+    return this.stadium.gameplay.toggleBowlingStyle();
+  }
+
+  getBowlingStyle(): BowlingStyle {
+    return this.stadium.gameplay.getBowlingStyle();
+  }
+
+  getScoreSnapshot(): MatchScoreSnapshot {
+    return this.stadium.gameplay.match.getSnapshot();
   }
 
   isPostFxEnabled(): boolean {
@@ -345,14 +419,17 @@ export class CricketEngine {
     if (!state.enabled) {
       await this.audio.enable();
       this.audio.setMuted(false);
+      this.stadium.gameplay.setSfxEnabled(true);
     } else {
       this.audio.setMuted(!state.muted);
+      this.stadium.gameplay.setSfxEnabled(state.muted);
     }
     this.events.emit('audioChanged', this.audio.getState());
   }
 
   setAudioVolume(volume: number): void {
     this.audio.setVolume(volume);
+    this.stadium.gameplay.setSfxVolume(volume);
     if (!this.audio.getState().enabled) {
       void this.audio.enable().then(() => {
         this.events.emit('audioChanged', this.audio.getState());
@@ -453,8 +530,18 @@ export class CricketEngine {
     else if (key === '3') this.setCameraView('pavilion');
     else if (key === '4') this.setCameraView('bowler');
     else if (key === '5') this.setCameraView('player');
+    else if (key === '6') this.setCameraView('batsman');
+    else if (key === '7') this.setCameraView('ball_track');
     else if (key === '8') this.setCameraView('ball');
     else if (key === '9') this.setCameraView('bat');
+    else if (key === ' ') {
+      event.preventDefault();
+      this.bowlNextBall();
+    } else if (key === 'q') this.playShot('defensive');
+    else if (key === 'w') this.playShot('straight_drive');
+    else if (key === 'e') this.playShot('cover_drive');
+    else if (key === 's') this.playShot('pull_shot');
+    else if (key === 'd') this.playShot('cut_shot');
     else if (key === 'm') void this.setTimeOfDay('morning');
     else if (key === 'a') void this.setTimeOfDay('afternoon');
     else if (key === 'n') void this.setTimeOfDay('night');
@@ -503,6 +590,23 @@ export class CricketEngine {
       this.batScene!.update(this.elapsedSeconds, dt);
     } else {
       this.stadium.update(this.elapsedSeconds, dt);
+      // Smooth dynamic tracking for Ball-Tracking and Boundary cameras when a ball is active
+      if (!this.transition && this.stadium.gameplay.isBallActive()) {
+        const bp = this.stadium.gameplay.getBallWorldPosition();
+        if (this.currentView === 'ball_track') {
+          const desiredTarget = new THREE.Vector3(bp.x, Math.max(0.5, bp.y), bp.z);
+          const desiredPos = new THREE.Vector3(
+            bp.x * 0.55 + 4.8,
+            Math.max(3.6, bp.y + 3.2),
+            bp.z + 11.5,
+          );
+          this.controls.target.lerp(desiredTarget, Math.min(1, dt * 6));
+          this.camera.position.lerp(desiredPos, Math.min(1, dt * 3.5));
+        } else if (this.currentView === 'boundary') {
+          const desiredTarget = new THREE.Vector3(bp.x, Math.max(0.8, bp.y), bp.z);
+          this.controls.target.lerp(desiredTarget, Math.min(1, dt * 5));
+        }
+      }
     }
     this.audio.update(dt);
 

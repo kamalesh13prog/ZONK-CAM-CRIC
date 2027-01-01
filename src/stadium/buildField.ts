@@ -10,6 +10,8 @@ import { STADIUM_DIMS, ellipsePoint } from './constants';
 export interface FieldHandle {
   group: THREE.Group;
   setGrassTuftCount(count: number): void;
+  triggerStumpsShatter(): void;
+  resetStumps(): void;
   update(elapsedSeconds: number): void;
   dispose(): void;
 }
@@ -425,6 +427,14 @@ export function buildCricketField(initialGrassTufts: number): FieldHandle {
   group.add(grassInstanced);
   disposables.push(grassTex, bladeGeoA, bladeMat);
 
+  let stumpShatterTimer = 0;
+  let stumpsScattered = false;
+  const strikerStumpRest = strikerStumps.children.map((c) => ({
+    obj: c,
+    pos: c.position.clone(),
+    rot: c.rotation.clone(),
+  }));
+
   return {
     group,
     setGrassTuftCount(count: number): void {
@@ -432,8 +442,38 @@ export function buildCricketField(initialGrassTufts: number): FieldHandle {
       grassInstanced.count = clamped;
       grassInstanced.visible = clamped > 0;
     },
+    triggerStumpsShatter(): void {
+      stumpsScattered = true;
+      stumpShatterTimer = 0.001;
+    },
+    resetStumps(): void {
+      stumpsScattered = false;
+      stumpShatterTimer = 0;
+      for (const r of strikerStumpRest) {
+        r.obj.position.copy(r.pos);
+        r.obj.rotation.copy(r.rot);
+      }
+    },
     update(_elapsedSeconds: number): void {
-      // Field stays stationary; grass color/lighting reacts smoothly to sun/floodlights
+      if (stumpsScattered && stumpShatterTimer < 1.2) {
+        stumpShatterTimer += 0.016;
+        const u = Math.min(1, stumpShatterTimer / 0.45);
+        const ease = 1 - (1 - u) * (1 - u);
+        strikerStumpRest.forEach((r, idx) => {
+          if (idx < 3) {
+            // 3 vertical stumps fly back and fan out
+            const spread = (idx - 1) * 0.24 * ease;
+            r.obj.position.set(r.pos.x + spread, r.pos.y - 0.14 * ease, r.pos.z + 0.65 * ease + idx * 0.08 * ease);
+            r.obj.rotation.set(1.25 * ease, spread * 1.4, (idx - 1) * 0.45 * ease);
+          } else {
+            // 2 bails pop skyward and tumble back
+            const dir = idx === 3 ? -1 : 1;
+            const arc = Math.sin(u * Math.PI) * 0.62;
+            r.obj.position.set(r.pos.x + dir * 0.55 * ease, r.pos.y + arc - 0.6 * ease * ease, r.pos.z + 0.85 * ease);
+            r.obj.rotation.set(u * 5.2, dir * u * 3.8, u * 4.1);
+          }
+        });
+      }
     },
     dispose(): void {
       const disposedSet = new Set<{ dispose(): void }>();
