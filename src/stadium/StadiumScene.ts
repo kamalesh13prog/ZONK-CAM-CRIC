@@ -116,6 +116,8 @@ export function buildStadiumScene(
         players.triggerCelebration();
       }
     },
+    onPitchBounceFx: (pos) => fx.triggerPitchBounceDust(pos),
+    onBatImpactFx: (pos, power) => fx.triggerBatImpactBurst(pos, power),
     onScoreChanged: (snap) => {
       structure.updateScoreboard({
         runs: snap.runs,

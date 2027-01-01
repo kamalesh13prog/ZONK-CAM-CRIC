@@ -158,6 +158,8 @@ export class CricketEngine {
   private frameCount = 0;
   private currentPixelRatio = 1;
   private adaptiveScale = 1.0;
+  private adaptiveCooldown = 0;
+  private adaptiveEnabled = true;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -596,6 +598,26 @@ export class CricketEngine {
     return capabilities;
   }
 
+  getAdaptiveStatus(): { enabled: boolean; active: boolean; scale: number; label: string } {
+    const active = this.adaptiveEnabled && this.adaptiveScale < 0.99;
+    const presetName = this.graphics.quality.toUpperCase();
+    const label = active
+      ? `${presetName} | ADAPTIVE PERFORMANCE ACTIVE (${Math.round(this.adaptiveScale * 100)}%)`
+      : this.adaptiveEnabled
+        ? `${presetName} | ADAPTIVE STANDBY`
+        : `${presetName} | ADAPTIVE OFF`;
+    return { enabled: this.adaptiveEnabled, active, scale: this.adaptiveScale, label };
+  }
+
+  toggleAdaptivePerformance(): boolean {
+    this.adaptiveEnabled = !this.adaptiveEnabled;
+    if (!this.adaptiveEnabled) {
+      this.adaptiveScale = 1.0;
+      this.applyViewportAndResolution();
+    }
+    return this.adaptiveEnabled;
+  }
+
   private applyViewportAndResolution(): void {
     if (!this.renderer) return;
     const width = Math.max(window.innerWidth, 1);
@@ -750,13 +772,18 @@ export class CricketEngine {
       const avgFrameSec = this.frameAccumulator / Math.max(this.frameCount, 1);
       const fps = avgFrameSec > 0 ? 1 / avgFrameSec : 0;
 
-      if (this.graphics.adaptiveResolution) {
-        if (fps < 42 && this.adaptiveScale > 0.72) {
-          this.adaptiveScale = Math.max(0.72, this.adaptiveScale - 0.08);
-          this.applyViewportAndResolution();
-        } else if (fps > 56 && this.adaptiveScale < 1.0) {
-          this.adaptiveScale = Math.min(1.0, this.adaptiveScale + 0.04);
-          this.applyViewportAndResolution();
+      if (this.adaptiveEnabled && this.graphics.adaptiveResolution) {
+        this.adaptiveCooldown = Math.max(0, this.adaptiveCooldown - this.frameAccumulator);
+        if (this.adaptiveCooldown <= 0) {
+          if (fps < 42 && this.adaptiveScale > 0.72) {
+            this.adaptiveScale = Math.max(0.72, this.adaptiveScale - 0.08);
+            this.adaptiveCooldown = 2.5;
+            this.applyViewportAndResolution();
+          } else if (fps > 56 && this.adaptiveScale < 1.0) {
+            this.adaptiveScale = Math.min(1.0, this.adaptiveScale + 0.04);
+            this.adaptiveCooldown = 3.0;
+            this.applyViewportAndResolution();
+          }
         }
       }
 

@@ -81,6 +81,8 @@ export interface GameplayHooks {
   triggerStumpsShatter: () => void;
   resetStumps: () => void;
   triggerCrowdReaction: (reaction: CrowdReaction) => void;
+  onPitchBounceFx?: (pos: THREE.Vector3) => void;
+  onBatImpactFx?: (pos: THREE.Vector3, powerScalar: number) => void;
   onScoreChanged: (snapshot: MatchScoreSnapshot) => void;
   onUiStateChanged: (state: GameplayUiState) => void;
   onAutoCameraEvent?: (kind: 'hit_track' | 'boundary_cam' | 'reset_field') => void;
@@ -146,6 +148,7 @@ export class GameplayController {
   private lastStrikeWasLofted = false;
   private maxHitHeightY = 0;
   private aiAutoBowlTimer = 0;
+  private ballSquashTimer = 0;
   private lastBatterMilestone50 = new Set<string>();
   private lastBatterMilestone100 = new Set<string>();
 
@@ -581,6 +584,9 @@ export class GameplayController {
     this.impactFlash.position.copy(contact.contactPoint);
     this.impactFlashTimer = 0.22;
     this.impactFlashMat.opacity = 0.9;
+    // Visual-only soft-body ball squash impulse (ZERO impact on authoritative physics/scoring!)
+    this.ballSquashTimer = 0.14;
+    this.hooks.onBatImpactFx?.(contact.contactPoint, contact.powerScalar);
 
     this.phase = 'ball_hit';
     this.phaseTimer = 0;
@@ -783,13 +789,26 @@ export class GameplayController {
         this.physics.spinAxis,
         this.physics.spinSpeedRad * Math.min(dt, 0.05),
       );
+      // Visual-only soft-body squash-and-stretch on impact + subtle high-speed motion elongation
+      if (this.ballSquashTimer > 0) {
+        this.ballSquashTimer = Math.max(0, this.ballSquashTimer - dt);
+        const u = this.ballSquashTimer / 0.14;
+        const squash = Math.sin(u * Math.PI * 2.5) * 0.24 * u;
+        this.ballHandle.group.scale.set(1 + squash, 1 - squash * 0.85, 1 + squash);
+      } else {
+        const speedKmh = this.physics.velocity.length() * 3.6;
+        const stretch = speedKmh > 105 ? Math.min(0.18, (speedKmh - 105) / 280) : 0;
+        this.ballHandle.group.scale.set(1 - stretch * 0.35, 1 - stretch * 0.35, 1 + stretch);
+      }
       this.pushTrailPoint(this.physics.position);
 
       if (events.bouncedPitch) {
         this.sfx.playBounce(true);
+        this.hooks.onPitchBounceFx?.(this.physics.position);
         this.bounceRingMat.opacity = 0;
       } else if (events.bouncedOutfield) {
         this.sfx.playBounce(false);
+        this.hooks.onPitchBounceFx?.(this.physics.position);
       }
 
       if (events.hitStumps) {

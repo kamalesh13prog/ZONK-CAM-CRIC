@@ -9,6 +9,8 @@ export interface EnvironmentalEffectsHandle {
   setSteamEnabled(enabled: boolean): void;
   setTimeOfDay(preset: TimeOfDayPreset): void;
   triggerCelebrationBurst(reaction: CrowdReaction): void;
+  triggerPitchBounceDust(pos: THREE.Vector3): void;
+  triggerBatImpactBurst(pos: THREE.Vector3, powerScalar: number): void;
   update(elapsedSeconds: number, dt: number): void;
   dispose(): void;
 }
@@ -112,6 +114,32 @@ export function buildEnvironmentalEffects(): EnvironmentalEffectsHandle {
   confettiMesh.name = 'celebration_confetti';
   confettiMesh.frustumCulled = false;
 
+  // 4. Pooled gameplay impact / bounce dust burst (single Points draw call, zero per-frame alloc!)
+  const impactCount = 48;
+  const impPos = new Float32Array(impactCount * 3);
+  const impVel = new Float32Array(impactCount * 3);
+  const impLife = new Float32Array(impactCount);
+  let impCursor = 0;
+  for (let i = 0; i < impactCount; i++) {
+    impPos[i * 3 + 1] = -50;
+    impLife[i] = 0;
+  }
+  const impGeo = new THREE.BufferGeometry();
+  impGeo.setAttribute('position', new THREE.BufferAttribute(impPos, 3));
+  const impMat = new THREE.PointsMaterial({
+    map: dustTex,
+    color: '#efe0be',
+    size: 0.34,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const impPoints = new THREE.Points(impGeo, impMat);
+  impPoints.name = 'gameplay_impact_dust';
+  impPoints.frustumCulled = false;
+  group.add(impPoints);
+
   const confPos = new Float32Array(confettiCount * 3);
   const confVel = new Float32Array(confettiCount * 3);
   const confRot = new Float32Array(confettiCount * 3);
@@ -146,6 +174,37 @@ export function buildEnvironmentalEffects(): EnvironmentalEffectsHandle {
       isNight = preset === 'night';
       dustMat.color.set(preset === 'night' ? '#c8d6e8' : '#d9c39b');
       dustMat.opacity = preset === 'night' ? 0.28 : 0.36;
+    },
+    triggerPitchBounceDust(pos: THREE.Vector3): void {
+      impMat.color.set('#e6d2aa');
+      for (let k = 0; k < 10; k++) {
+        const i = impCursor % impactCount;
+        impCursor++;
+        const a = (k / 10) * Math.PI * 2 + rand() * 0.4;
+        const spd = 0.65 + rand() * 1.1;
+        impPos[i * 3] = pos.x;
+        impPos[i * 3 + 1] = Math.max(0.06, pos.y);
+        impPos[i * 3 + 2] = pos.z;
+        impVel[i * 3] = Math.cos(a) * spd;
+        impVel[i * 3 + 1] = 0.55 + rand() * 0.9;
+        impVel[i * 3 + 2] = Math.sin(a) * spd;
+        impLife[i] = 0.45 + rand() * 0.35;
+      }
+    },
+    triggerBatImpactBurst(pos: THREE.Vector3, powerScalar: number): void {
+      impMat.color.set(powerScalar >= 0.85 ? '#fff3a1' : '#e5e7eb');
+      const count = Math.round(6 + powerScalar * 10);
+      for (let k = 0; k < count; k++) {
+        const i = impCursor % impactCount;
+        impCursor++;
+        impPos[i * 3] = pos.x;
+        impPos[i * 3 + 1] = pos.y;
+        impPos[i * 3 + 2] = pos.z;
+        impVel[i * 3] = (rand() - 0.5) * 4.5 * powerScalar;
+        impVel[i * 3 + 1] = (rand() - 0.15) * 3.8 * powerScalar;
+        impVel[i * 3 + 2] = (rand() - 0.5) * 4.5 * powerScalar;
+        impLife[i] = 0.24 + rand() * 0.22;
+      }
     },
     triggerCelebrationBurst(reaction: CrowdReaction): void {
       if (reaction === 'ambient') return;
@@ -234,8 +293,28 @@ export function buildEnvironmentalEffects(): EnvironmentalEffectsHandle {
         confettiMesh.instanceMatrix.needsUpdate = true;
         if (alive === 0) activeBurstCount = 0;
       }
+      // 4. Update pooled gameplay bounce dust & bat-ball impact burst
+      let impDirty = false;
+      for (let i = 0; i < impactCount; i++) {
+        if (impLife[i] <= 0) continue;
+        impDirty = true;
+        impLife[i] -= dt;
+        if (impLife[i] <= 0) {
+          impPos[i * 3 + 1] = -50;
+          continue;
+        }
+        impVel[i * 3 + 1] -= 4.2 * dt;
+        impPos[i * 3] += impVel[i * 3] * dt;
+        impPos[i * 3 + 1] += impVel[i * 3 + 1] * dt;
+        impPos[i * 3 + 2] += impVel[i * 3 + 2] * dt;
+      }
+      if (impDirty) {
+        (impGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
     },
     dispose(): void {
+      impGeo.dispose();
+      impMat.dispose();
       dustGeo.dispose();
       dustMat.dispose();
       dustTex.dispose();

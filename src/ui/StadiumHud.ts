@@ -21,6 +21,7 @@ export interface StadiumHudHandlers {
   onAnimationStateChange: (state: CricketAnimationState) => void;
   onOpenAssetStudio: () => void;
   onTogglePostFx: () => void;
+  onToggleAdaptive?: () => void;
   onToggleSkeleton: () => void;
   onCrowdCheer: () => void;
   onCrowdCelebrate: () => void;
@@ -120,6 +121,10 @@ export class StadiumHud {
                 <option value="high">High</option>
                 <option value="ultra">Ultra</option>
               </select>
+            </div>
+            <div class="p1-control-row">
+              <span class="p1-label" data-el="adaptive-status">HIGH | ADAPTIVE STANDBY</span>
+              <button type="button" class="p1-button" data-el="toggle-adaptive">Adaptive: On</button>
             </div>
 
             <div class="p2-control-group">
@@ -242,6 +247,9 @@ export class StadiumHud {
     this.qualitySelect.addEventListener('change', this.handleQualityChange);
     this.toggleBackendBtn.addEventListener('click', this.handleToggleBackend);
     this.postFxBtn.addEventListener('click', this.handleTogglePostFx);
+    this.container.querySelector('[data-el="toggle-adaptive"]')?.addEventListener('click', () => {
+      this.handlers.onToggleAdaptive?.();
+    });
     this.skeletonBtn.addEventListener('click', this.handleToggleSkeleton);
     this.openStudioBtn.addEventListener('click', this.handleOpenStudio);
     this.resetCameraBtn.addEventListener('click', this.handleResetCamera);
@@ -374,6 +382,16 @@ export class StadiumHud {
   setPostFxEnabled(enabled: boolean): void {
     this.postFxBtn.textContent = enabled ? 'Post-FX: On' : 'Post-FX: Off';
     this.postFxBtn.classList.toggle('is-active', enabled);
+  }
+
+  setAdaptiveStatus(status: { enabled: boolean; active: boolean; scale: number; label: string }): void {
+    const lbl = this.container.querySelector('[data-el="adaptive-status"]');
+    if (lbl) lbl.textContent = status.label;
+    const btn = this.container.querySelector('[data-el="toggle-adaptive"]') as HTMLButtonElement | null;
+    if (btn) {
+      btn.textContent = status.enabled ? 'Adaptive: On' : 'Adaptive: Off';
+      btn.classList.toggle('is-active', status.active);
+    }
   }
 
   setSkeletonOverlay(visible: boolean): void {

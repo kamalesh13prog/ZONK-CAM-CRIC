@@ -185,6 +185,10 @@ async function bootstrap(): Promise<void> {
       onTogglePostFx: () => {
         engine.togglePostFx();
       },
+      onToggleAdaptive: () => {
+        engine.toggleAdaptivePerformance();
+        hud.setAdaptiveStatus(engine.getAdaptiveStatus());
+      },
       onToggleSkeleton: () => {
         const visible = engine.toggleSkeletonOverlay();
         hud.setSkeletonOverlay(visible);
@@ -310,6 +314,7 @@ async function bootstrap(): Promise<void> {
 
   engine.events.on('metrics', (metrics) => {
     hud.updateMetrics(metrics);
+    hud.setAdaptiveStatus(engine.getAdaptiveStatus());
   });
 
   engine.events.on('qualityChanged', (quality) => {
@@ -483,6 +488,7 @@ async function bootstrap(): Promise<void> {
     chrome.setFixtureTeams(batId, bowlId, savedFmt);
     chrome.updateScoreSummary(engine.getScoreSnapshot().bestRuns);
     hud.setPostFxEnabled(engine.isPostFxEnabled());
+    hud.setAdaptiveStatus(engine.getAdaptiveStatus());
     homeScreen.setLoadingProgress(100, 'Ready!');
     // ALWAYS land on the MAIN HOME SCREEN — never auto-start a match!
     window.setTimeout(() => homeScreen.showHome(), 260);
