@@ -16,6 +16,8 @@ import {
   DEFAULT_BAT_HALF_EXTENTS,
   type BatTransformSample,
 } from '@/physics/BatBallCollider';
+import { FIELD_FORMATIONS } from '@/ai/FieldingAI';
+import type { FieldFormationId } from '@/ai/types';
 import {
   attachFullCricketEquipment,
   type AttachedEquipmentHandle,
@@ -46,6 +48,7 @@ export interface PitchPlayersHandle {
   resetBowlerPosition(): void;
   triggerFielderReaction(): void;
   triggerKeeperCatch(): void;
+  applyFieldFormation(formationId: FieldFormationId): void;
   setRunnerSpeed(speedMetersPerSec: number): void;
   triggerCelebration(): void;
   setSkeletonVisible(visible: boolean): void;
@@ -65,12 +68,23 @@ interface PitchSlotDef {
   roleTint?: string;
 }
 
+const FIELDER_SLOT_IDS: PlayerSlotId[] = [
+  'fielder_slip',
+  'fielder_gully',
+  'fielder_point',
+  'fielder_cover',
+  'fielder_midoff',
+  'fielder_midon',
+  'fielder_midwicket',
+  'fielder_squareleg',
+  'fielder_fineleg',
+];
+
 const PITCH_SLOTS: PitchSlotDef[] = [
   {
     id: 'striker',
     pos: [-0.36, 0.055, 8.75],
-    // Side-on right-handed international batting stance:
-    // Left shoulder/pad faces directly down pitch toward bowler (-Z), chest faces off-side/cover (+X)!
+    // Side-on international batting stance (mirrored automatically for left-handers!)
     rotY: Math.PI * 0.54,
     defaultState: 'batting_stance',
     malePhysique: 'lean_batsman',
@@ -88,7 +102,7 @@ const PITCH_SLOTS: PitchSlotDef[] = [
     id: 'bowler',
     pos: [-1.1, 0.055, -13.6],
     rotY: 0.08,
-    defaultState: 'bowling',
+    defaultState: 'idle',
     malePhysique: 'tall_pace_bowler',
     femalePhysique: 'female_pace_bowler',
     roleTint: '#d63e45',
@@ -102,30 +116,85 @@ const PITCH_SLOTS: PitchSlotDef[] = [
     femalePhysique: 'female_keeper',
     roleTint: '#d63e45',
   },
+  // All 9 outfielders (populated from Powerplay formation defaults + real Playing XI identities!)
+  {
+    id: 'fielder_slip',
+    pos: [2.6, 0.0, 12.0],
+    rotY: Math.PI * 0.85,
+    defaultState: 'catching',
+    malePhysique: 'lean_batsman',
+    femalePhysique: 'female_batsman',
+    roleTint: '#d63e45',
+  },
+  {
+    id: 'fielder_gully',
+    pos: [17.0, 0.0, 6.0],
+    rotY: -Math.PI * 0.45,
+    defaultState: 'catching',
+    malePhysique: 'agile_keeper',
+    femalePhysique: 'female_keeper',
+    roleTint: '#d63e45',
+  },
+  {
+    id: 'fielder_point',
+    pos: [22.0, 0.0, -7.0],
+    rotY: -Math.PI * 0.65,
+    defaultState: 'ready_position',
+    malePhysique: 'strong_allrounder',
+    femalePhysique: 'female_allrounder',
+    roleTint: '#d63e45',
+  },
   {
     id: 'fielder_cover',
-    pos: [12.8, 0.0, -2.5],
-    rotY: -Math.PI * 0.62,
-    defaultState: 'idle',
+    pos: [12.0, 0.0, -19.0],
+    rotY: -Math.PI * 0.2,
+    defaultState: 'ready_position',
     malePhysique: 'strong_allrounder',
     femalePhysique: 'female_allrounder',
     roleTint: '#d63e45',
   },
   {
     id: 'fielder_midoff',
-    pos: [9.4, 0.0, -24.5],
-    rotY: -Math.PI * 0.14,
-    defaultState: 'idle',
+    pos: [-12.0, 0.0, -19.0],
+    rotY: Math.PI * 0.2,
+    defaultState: 'ready_position',
     malePhysique: 'athletic_spinner',
     femalePhysique: 'female_batsman',
     roleTint: '#d63e45',
   },
   {
     id: 'fielder_midon',
-    pos: [-9.2, 0.0, -24.5],
-    rotY: Math.PI * 0.14,
-    defaultState: 'idle',
+    pos: [-20.0, 0.0, -4.0],
+    rotY: Math.PI * 0.6,
+    defaultState: 'ready_position',
     malePhysique: 'muscular_hitter',
+    femalePhysique: 'female_pace_bowler',
+    roleTint: '#d63e45',
+  },
+  {
+    id: 'fielder_midwicket',
+    pos: [-19.0, 0.0, 8.0],
+    rotY: Math.PI * 0.45,
+    defaultState: 'ready_position',
+    malePhysique: 'lean_batsman',
+    femalePhysique: 'female_allrounder',
+    roleTint: '#d63e45',
+  },
+  {
+    id: 'fielder_squareleg',
+    pos: [-26.0, 0.0, 32.0],
+    rotY: Math.PI * 0.78,
+    defaultState: 'ready_position',
+    malePhysique: 'athletic_spinner',
+    femalePhysique: 'female_batsman',
+    roleTint: '#d63e45',
+  },
+  {
+    id: 'fielder_fineleg',
+    pos: [30.0, 0.0, 34.0],
+    rotY: -Math.PI * 0.78,
+    defaultState: 'ready_position',
+    malePhysique: 'tall_pace_bowler',
     femalePhysique: 'female_pace_bowler',
     roleTint: '#d63e45',
   },
@@ -151,6 +220,9 @@ interface ActivePlayerEntry {
   jerseyDecal: { group: THREE.Group; dispose(): void } | null;
   defaultBat: CricketBatHandle | null;
   equippedBatObj: THREE.Object3D | null;
+  targetPos?: THREE.Vector3;
+  isLeftHanded?: boolean;
+  isMoving?: boolean;
 }
 
 /**
@@ -397,17 +469,43 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     const gen = ++syncGeneration;
     const assignments = assetRegistry.getAssignments();
     const activeInfo = squadManager.getActiveOnPitchInfo();
+    const bowlXI = squadManager.getPlayingXI(bowlingTeamId);
+    const reservedIds = new Set(
+      [activeInfo.bowler?.id, activeInfo.keeper?.id].filter(Boolean) as string[],
+    );
+    const otherFielders = bowlXI.filter((p) => !reservedIds.has(p.id));
+    const usedTeamNumbers = new Set<number>();
+
+    const getUniqueNumber = (preferred: number | null | undefined, fallbackStart: number): number => {
+      if (preferred && preferred > 0 && !usedTeamNumbers.has(preferred)) {
+        usedTeamNumbers.add(preferred);
+        return preferred;
+      }
+      let n = fallbackStart;
+      while (usedTeamNumbers.has(n)) n++;
+      usedTeamNumbers.add(n);
+      return n;
+    };
+
+    const sharedFielderAsset =
+      assignments.players.fielder_cover ??
+      assignments.players.fielder_midoff ??
+      assignments.players.striker ??
+      null;
 
     for (let idx = 0; idx < PITCH_SLOTS.length; idx++) {
       const slot = PITCH_SLOTS[idx];
-      // Honor optional per-player GLB overrides from SquadManager (falling back cleanly to Asset Studio slot)
       const overrideId =
         slot.id === 'striker'
           ? activeInfo.strikerModelId
           : slot.id === 'bowler'
             ? activeInfo.bowlerModelId
             : null;
-      const assignedId = overrideId ?? assignments.players[slot.id] ?? null;
+      const isFielderSlot = FIELDER_SLOT_IDS.includes(slot.id);
+      const assignedId =
+        overrideId ??
+        assignments.players[slot.id] ??
+        (isFielderSlot ? sharedFielderAsset : null);
       if (!assignedId) {
         removeEntry(slot.id);
         continue;
@@ -440,6 +538,7 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
         const isUmpire = slot.id === 'umpire';
         const isBattingSide = slot.id === 'striker' || slot.id === 'nonstriker';
         const slotTeamId = isBattingSide ? battingTeamId : bowlingTeamId;
+        const fIdx = FIELDER_SLOT_IDS.indexOf(slot.id);
         const slotPlayerRec =
           slot.id === 'striker'
             ? activeInfo.striker
@@ -449,18 +548,22 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
                 ? activeInfo.bowler
                 : slot.id === 'wicketkeeper'
                   ? activeInfo.keeper
-                  : null;
+                  : fIdx >= 0
+                    ? otherFielders[fIdx] ?? null
+                    : null;
         const surname = slotPlayerRec
           ? slotPlayerRec.fullName.trim().split(/\s+/).slice(-1)[0]
           : undefined;
-        const defaultNum = 10 + idx * 3;
+        const num = isUmpire
+          ? null
+          : getUniqueNumber(slotPlayerRec?.jerseyNumber, 10 + idx);
         const jerseyDecal = applyTeamKitMaterial(
           model,
           bones,
           slotTeamId,
           currentFormat,
           isUmpire,
-          slotPlayerRec?.jerseyNumber ?? defaultNum,
+          num,
           surname,
         );
 
@@ -507,9 +610,15 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
           continue;
         }
 
+        const isLeftHanded =
+          slot.id === 'striker' && Boolean(slotPlayerRec && /left/i.test(slotPlayerRec.battingStyle));
         root.add(model);
-        root.position.set(slot.pos[0], slot.pos[1], slot.pos[2]);
-        root.rotation.y = slot.rotY;
+        root.position.set(
+          isLeftHanded ? -slot.pos[0] : slot.pos[0],
+          slot.pos[1],
+          slot.pos[2],
+        );
+        root.rotation.y = isLeftHanded ? -slot.rotY : slot.rotY;
 
         anim.playState(slot.defaultState, 0.15);
         // Subtle phase offset so cloned fielders never breathe in lockstep
@@ -534,6 +643,9 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
           jerseyDecal,
           defaultBat,
           equippedBatObj,
+          isLeftHanded,
+          targetPos: new THREE.Vector3(root.position.x, root.position.y, root.position.z),
+          isMoving: false,
         });
       } catch (err) {
         console.warn(`[ZONK] Failed to mount assigned GLB for slot "${slot.id}":`, err);
@@ -647,12 +759,27 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       bowler.anim.playState('idle', 0.25);
     },
     triggerFielderReaction(): void {
-      for (const id of ['fielder_cover', 'fielder_midoff', 'fielder_midon'] as PlayerSlotId[]) {
+      for (const id of FIELDER_SLOT_IDS) {
         activeEntries.get(id)?.anim.playState('catching', 0.2);
       }
     },
     triggerKeeperCatch(): void {
       activeEntries.get('wicketkeeper')?.anim.playState('catching', 0.16);
+    },
+    applyFieldFormation(formationId: FieldFormationId): void {
+      const form = FIELD_FORMATIONS[formationId];
+      if (!form) return;
+      FIELDER_SLOT_IDS.forEach((slotId, idx) => {
+        const entry = activeEntries.get(slotId);
+        const spot = form.spots[idx];
+        if (!entry || !spot) return;
+        if (!entry.targetPos) entry.targetPos = entry.root.position.clone();
+        entry.targetPos.set(spot.x, 0.0, spot.z);
+        // Close catching positions use deep crouch ('catching'), others use athletic 'ready_position'
+        const isCloseCatcher = /slip|gully|short leg|silly point/i.test(spot.role);
+        entry.anim.setBaseState(isCloseCatcher ? 'catching' : 'ready_position');
+        entry.slot = { ...entry.slot, defaultState: isCloseCatcher ? 'catching' : 'ready_position' };
+      });
     },
     setRunnerSpeed(speedMetersPerSec: number): void {
       const state: CricketAnimationState =
@@ -714,6 +841,32 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     },
     update(_elapsedSeconds: number, dt: number): void {
       for (const entry of activeEntries.values()) {
+        // Smooth, non-teleporting fielder movement toward dynamic formation spots!
+        if (entry.targetPos && FIELDER_SLOT_IDS.includes(entry.slot.id)) {
+          const dx = entry.targetPos.x - entry.root.position.x;
+          const dz = entry.targetPos.z - entry.root.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.25) {
+            const moveDist = Math.min(dist, dt * 6.5);
+            entry.root.position.x += (dx / dist) * moveDist;
+            entry.root.position.z += (dz / dist) * moveDist;
+            entry.root.rotation.y = Math.atan2(dx, dz);
+            if (!entry.isMoving) {
+              entry.isMoving = true;
+              entry.anim.playState('run', 0.18);
+            }
+          } else if (entry.isMoving) {
+            entry.isMoving = false;
+            entry.root.position.x = entry.targetPos.x;
+            entry.root.position.z = entry.targetPos.z;
+            // Face straight back toward the striker at (0, 8.75)
+            entry.root.rotation.y = Math.atan2(
+              -entry.root.position.x,
+              8.75 - entry.root.position.z,
+            );
+            entry.anim.playState(entry.slot.defaultState, 0.24);
+          }
+        }
         entry.anim.update(dt);
       }
     },

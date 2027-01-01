@@ -76,6 +76,7 @@ export interface GameplayHooks {
   resetBowlerPosition: () => void;
   triggerFielderReaction: () => void;
   triggerKeeperCatch: () => void;
+  onFieldFormationChanged?: (formation: FieldFormationId) => void;
   getStrikerBatWorldState?: () => BatTransformSample | null;
   triggerStumpsShatter: () => void;
   resetStumps: () => void;
@@ -287,6 +288,7 @@ export class GameplayController {
   setFieldFormation(id: FieldFormationId): void {
     if (!FIELD_FORMATIONS[id]) return;
     this.fieldFormation = id;
+    this.hooks.onFieldFormationChanged?.(id);
     this.emitUi();
   }
 
@@ -466,6 +468,7 @@ export class GameplayController {
     this.lastStrategyPhase = strategy.phaseName;
     if (this.controlMode !== 'ai_bat_human_bowl') {
       this.fieldFormation = strategy.recommendedField;
+      this.hooks.onFieldFormationChanged?.(this.fieldFormation);
     }
 
     const bowlPlan = this.bowlingAi.chooseDelivery(
@@ -808,8 +811,9 @@ export class GameplayController {
 
       if (this.phase === 'ball_in_flight' && events.passedCrease) {
         this.hooks.triggerKeeperCatch();
-        const isWide =
-          Math.abs(this.physics.position.x) > 0.88 && !this.currentDelivery?.isNoBall;
+        const strikerRec = squadManager.getActiveOnPitchInfo().striker;
+        const isLeftHanded = Boolean(strikerRec && /left/i.test(strikerRec.battingStyle));
+        const isWide = this.physics.isDeliveryWide(isLeftHanded);
         const rec = this.currentDelivery?.isNoBall
           ? this.match.recordNoBall(0)
           : isWide

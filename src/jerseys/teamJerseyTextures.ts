@@ -190,43 +190,62 @@ export function createTorsoJerseyDecals(
   group.add(frontMesh);
   disposables.push(frontTex, frontMat, frontGeo);
 
-  // 2. Back jersey number + optional surname decal
+  // 2. Back jersey: TOP = PLAYER NAME, CENTRE = JERSEY NUMBER, LOWER = TEAM ID
   const backCanvas = document.createElement('canvas');
-  backCanvas.width = 256;
-  backCanvas.height = 256;
+  backCanvas.width = 320;
+  backCanvas.height = 320;
   const bCtx = backCanvas.getContext('2d');
   if (bCtx) {
-    bCtx.clearRect(0, 0, 256, 256);
+    bCtx.clearRect(0, 0, 320, 320);
+    const strokeCol = kit.numberColor.toLowerCase() === '#ffffff' || kit.numberColor.toLowerCase() === '#f1f5f9' || kit.numberColor.toLowerCase() === '#f8fafc'
+      ? 'rgba(0,0,0,0.58)'
+      : 'rgba(255,255,255,0.45)';
+
     if (playerSurname) {
-      bCtx.fillStyle = kit.numberColor;
-      bCtx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+      // Smart display shortening for very long names without altering underlying DB identity
+      const raw = playerSurname.trim().toUpperCase();
+      const display = raw.length > 13 ? raw.slice(0, 12) + '.' : raw;
+      bCtx.font = '900 36px "Segoe UI", system-ui, sans-serif';
       bCtx.textAlign = 'center';
       bCtx.textBaseline = 'middle';
-      bCtx.fillText(playerSurname.toUpperCase().slice(0, 12), 128, 52);
+      bCtx.lineWidth = 5;
+      bCtx.strokeStyle = strokeCol;
+      bCtx.strokeText(display, 160, 56);
+      bCtx.fillStyle = kit.numberColor;
+      bCtx.fillText(display, 160, 56);
     }
-    bCtx.fillStyle = kit.numberColor;
-    bCtx.strokeStyle = 'rgba(0,0,0,0.35)';
-    bCtx.lineWidth = 6;
-    bCtx.font = '900 128px "Segoe UI", system-ui, sans-serif';
+
+    bCtx.font = '900 144px "Segoe UI", system-ui, sans-serif';
     bCtx.textAlign = 'center';
     bCtx.textBaseline = 'middle';
+    bCtx.lineWidth = 8;
+    bCtx.strokeStyle = strokeCol;
     const numStr = String(jerseyNumber);
-    bCtx.strokeText(numStr, 128, 150);
-    bCtx.fillText(numStr, 128, 150);
+    bCtx.strokeText(numStr, 160, 166);
+    bCtx.fillStyle = kit.numberColor;
+    bCtx.fillText(numStr, 160, 166);
+
+    // Subtle lower team identification tag
+    bCtx.font = '800 24px "Segoe UI", system-ui, sans-serif';
+    bCtx.lineWidth = 3;
+    bCtx.strokeText(team.shortCode, 160, 266);
+    bCtx.fillStyle = kit.accent;
+    bCtx.fillText(team.shortCode, 160, 266);
   }
   const backTex = new THREE.CanvasTexture(backCanvas);
   backTex.colorSpace = THREE.SRGBColorSpace;
+  backTex.anisotropy = 4;
   const backMat = new THREE.MeshBasicMaterial({
     map: backTex,
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
+    polygonOffsetFactor: -3,
   });
-  const backGeo = new THREE.PlaneGeometry(0.24, 0.24);
+  const backGeo = new THREE.PlaneGeometry(0.25, 0.25);
   const backMesh = new THREE.Mesh(backGeo, backMat);
   backMesh.rotation.y = Math.PI;
-  backMesh.position.set(0, 0.02, -0.125);
+  backMesh.position.set(0, 0.025, -0.132);
   group.add(backMesh);
   disposables.push(backTex, backMat, backGeo);
 

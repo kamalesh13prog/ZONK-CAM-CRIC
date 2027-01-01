@@ -216,11 +216,11 @@ export const DELIVERY_PRESETS: Record<DeliveryTypeId, DeliveryPreset> = {
     style: 'pace',
     speedKmhMin: 135,
     speedKmhMax: 143,
-    pitchTargetX: 0.76,
+    pitchTargetX: 0.62,
     pitchTargetZ: 8.2,
-    swingAccelX: 0.65,
+    swingAccelX: 0.45,
     dipAccelY: 0,
-    bounceDeviationX: 0.15,
+    bounceDeviationX: 0.12,
     bounceRestitution: 0.49,
     spinRpm: 940,
     seamTilt: 0.18,
@@ -365,16 +365,22 @@ export class CricketBallPhysics {
     const preset = DELIVERY_PRESETS[id];
 
     const speedKmh = THREE.MathUtils.lerp(preset.speedKmhMin, preset.speedKmhMax, Math.random());
-    const isNoBall = Math.random() < 0.045 * Math.min(1.5, accuracyJitterScale);
-    const isWideTarget = !isNoBall && Math.random() < 0.055 * Math.min(1.5, accuracyJitterScale);
+    // Realistic front-foot overstep rate (pace ~1.0%, spin ~0.35%) instead of excessive random no-balls!
+    const overstepRate = (style === 'pace' ? 0.01 : 0.0035) * Math.min(1.4, accuracyJitterScale);
+    const overstepDist = Math.random() < overstepRate ? 0.08 + Math.random() * 0.14 : -Math.random() * 0.22;
+    const releaseZ = BOWLER_RELEASE_Z + overstepDist;
+    // Official MCC Law 21.5: front foot must have some part behind the popping crease
+    const isNoBall = releaseZ > BOWLER_RELEASE_Z + 0.02;
 
-    const releaseX = preset.style === 'pace' ? -0.46 : -0.34;
+    // Realistic stray wide rate (~1.8%) — never auto-wide on normal swing/spin deliveries!
+    const isWideTarget = !isNoBall && Math.random() < 0.018 * Math.min(1.4, accuracyJitterScale);
+
+    const releaseX = preset.style === 'pace' ? -0.44 : -0.32;
     const releaseY = preset.style === 'pace' ? 2.06 : 1.96;
-    const releaseZ = isNoBall ? BOWLER_RELEASE_Z + 0.55 : BOWLER_RELEASE_Z;
 
-    const jitterX = (Math.random() - 0.5) * 0.22 * accuracyJitterScale;
-    const jitterZ = (Math.random() - 0.5) * 0.9 * accuracyJitterScale;
-    const wideOffsetX = isWideTarget ? (Math.random() > 0.5 ? 1.05 : -1.05) : 0;
+    const jitterX = (Math.random() - 0.5) * 0.16 * accuracyJitterScale;
+    const jitterZ = (Math.random() - 0.5) * 0.72 * accuracyJitterScale;
+    const wideOffsetX = isWideTarget ? (Math.random() > 0.35 ? 1.12 : -0.96) : 0;
 
     return {
       preset,
@@ -388,6 +394,22 @@ export class CricketBallPhysics {
       isNoBall,
       isWideTarget,
     };
+  }
+
+  /**
+   * Rule-based MCC wide check evaluated as the ball passes the popping crease.
+   * Respects batter handedness (off-side guideline wider than leg-side guideline),
+   * and NEVER calls a wide if the ball hit the bat!
+   */
+  isDeliveryWide(isLeftHanded = false): boolean {
+    if (this.wasHitByBat || !this.activeDelivery || this.activeDelivery.isNoBall) return false;
+    const bx = this.position.x;
+    // For Right-Handed batter: +X = off-side (wide line ~1.05m), -X = leg-side (wide line ~-0.68m)
+    // Mirror cleanly for Left-Handed batter!
+    if (!isLeftHanded) {
+      return bx > 1.05 || bx < -0.68;
+    }
+    return bx < -1.05 || bx > 0.68;
   }
 
   releaseBall(delivery: ActiveDelivery): void {

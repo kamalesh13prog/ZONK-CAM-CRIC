@@ -93,6 +93,12 @@ export type PlayerSlotId =
   | 'fielder_cover'
   | 'fielder_midoff'
   | 'fielder_midon'
+  | 'fielder_slip'
+  | 'fielder_gully'
+  | 'fielder_point'
+  | 'fielder_midwicket'
+  | 'fielder_squareleg'
+  | 'fielder_fineleg'
   | 'umpire';
 
 export type EquipmentSlotId =

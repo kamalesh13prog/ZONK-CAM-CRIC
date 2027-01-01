@@ -397,7 +397,8 @@ export class MatchEngine {
     this.runsThisOver += total;
     this.extrasNoBalls += 1;
     this.partnershipRuns += total;
-    this.freeHit = true;
+    // Free hit applies ONLY to limited-overs formats (T20 & ODI), NOT Test cricket!
+    this.freeHit = this.format !== 'TEST';
 
     const bl = this.ensureBatter(this.striker.id, this.striker.name);
     bl.runs += offBat;
