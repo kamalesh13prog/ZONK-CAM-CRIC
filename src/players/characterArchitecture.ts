@@ -38,8 +38,8 @@ export type CanonicalBoneId =
  */
 export const BONE_NAME_ALIASES: Record<CanonicalBoneId, string[]> = {
   hips: ['hips', 'pelvis', 'root', 'mixamorig:hips', 'mixamorighips', 'def-pelvis'],
-  spine: ['spine', 'spine1', 'spine_01', 'abdomen', 'mixamorig:spine', 'def-spine'],
-  chest: ['chest', 'spine2', 'spine_02', 'upperchest', 'torso', 'mixamorig:spine2', 'def-spine.002'],
+  spine: ['spine', 'spine_01', 'abdomen', 'mixamorig:spine', 'def-spine'],
+  chest: ['chest', 'spine2', 'spine1', 'upperchest', 'torso', 'mixamorig:spine2', 'def-spine.002'],
   neck: ['neck', 'neck_01', 'mixamorig:neck', 'def-spine.004'],
   head: ['head', 'mixamorig:head', 'def-spine.006'],
   leftShoulder: ['leftshoulder', 'clavicle_l', 'l_clavicle', 'shoulder_l', 'mixamorig:leftshoulder', 'def-shoulder.l'],

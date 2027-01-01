@@ -56,8 +56,8 @@ const PITCH_SLOTS: PitchSlotDef[] = [
     id: 'striker',
     pos: [-0.36, 0.055, 8.75],
     // Side-on right-handed international batting stance:
-    // Left shoulder/pad faces incoming bowler (-Z), chest slightly open toward cover (+X)!
-    rotY: Math.PI * 0.58,
+    // Left shoulder/pad faces directly down pitch toward bowler (-Z), chest faces off-side/cover (+X)!
+    rotY: Math.PI * 0.54,
     defaultState: 'batting_stance',
     malePhysique: 'lean_batsman',
     femalePhysique: 'female_batsman',
@@ -183,14 +183,14 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
   const activeEntries = new Map<PlayerSlotId, ActivePlayerEntry>();
   let syncGeneration = 0;
 
-  // Cinematic Softbox Key Light illuminating striker & night shadows
-  const softboxKey = new THREE.PointLight('#fff4e3', 32, 24, 1.4);
+  // Balanced Softbox Key Light illuminating striker without blowing out white pads/pitch
+  const softboxKey = new THREE.PointLight('#fff4e3', 12, 22, 1.6);
   softboxKey.name = 'player_softbox_key_light';
   softboxKey.position.set(3.2, 4.6, 11.4);
   group.add(softboxKey);
 
-  // Cool rim fill sculpting shoulder/head silhouette
-  const softboxRim = new THREE.PointLight('#9ed2ff', 16, 18, 1.5);
+  // Cool rim fill sculpting shoulder/helmet silhouette
+  const softboxRim = new THREE.PointLight('#9ed2ff', 9, 18, 1.6);
   softboxRim.name = 'player_softbox_rim_light';
   softboxRim.position.set(-3.4, 3.2, 6.2);
   group.add(softboxRim);
@@ -238,13 +238,20 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
   const curlGripFingers = (model: THREE.Group) => {
     const curlEuler = new THREE.Euler(0.95, 0, 0, 'XYZ');
     const curlQuat = new THREE.Quaternion().setFromEuler(curlEuler);
-    const thumbQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.45, 0.35, -0.45, 'XYZ'));
+    const rightThumbQuat = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0.45, 0.35, -0.45, 'XYZ'),
+    );
+    const leftThumbQuat = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0.45, -0.35, 0.45, 'XYZ'),
+    );
     model.traverse((obj) => {
       if (!(obj as THREE.Bone).isBone) return;
-      if (/^RightHand(Index|Middle|Ring|Pinky)[123]_/i.test(obj.name)) {
+      if (/^(Right|Left)Hand(Index|Middle|Ring|Pinky)[123]_/i.test(obj.name)) {
         obj.quaternion.multiply(curlQuat);
       } else if (/^RightHandThumb[12]_/i.test(obj.name)) {
-        obj.quaternion.multiply(thumbQuat);
+        obj.quaternion.multiply(rightThumbQuat);
+      } else if (/^LeftHandThumb[12]_/i.test(obj.name)) {
+        obj.quaternion.multiply(leftThumbQuat);
       }
     });
   };
@@ -544,14 +551,14 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     },
     setTimeOfDay(preset: TimeOfDayPreset): void {
       if (preset === 'night') {
-        softboxKey.intensity = 42;
-        softboxRim.intensity = 24;
+        softboxKey.intensity = 12;
+        softboxRim.intensity = 9;
       } else if (preset === 'morning') {
-        softboxKey.intensity = 30;
-        softboxRim.intensity = 14;
+        softboxKey.intensity = 10;
+        softboxRim.intensity = 7;
       } else {
-        softboxKey.intensity = 22;
-        softboxRim.intensity = 10;
+        softboxKey.intensity = 8;
+        softboxRim.intensity = 5;
       }
     },
     update(_elapsedSeconds: number, dt: number): void {

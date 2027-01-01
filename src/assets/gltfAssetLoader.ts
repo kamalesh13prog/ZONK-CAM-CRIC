@@ -41,17 +41,28 @@ export function detectCanonicalBones(root: THREE.Object3D): {
 
   const allBoneNames = boneObjects.map((b) => b.name);
   const bones: Partial<Record<CanonicalBoneId, THREE.Bone>> = {};
+  const usedBones = new Set<THREE.Bone>();
 
   for (const [canonicalId, aliases] of Object.entries(BONE_NAME_ALIASES) as Array<
     [CanonicalBoneId, string[]]
   >) {
     const normalizedAliases = aliases.map((a) => normalizeBoneName(a));
-    const match = boneObjects.find((b) => {
-      const n = normalizeBoneName(b.name);
-      return normalizedAliases.some((a) => n === a || n.endsWith(a));
-    });
+    // Prefer exact normalized match first (in alias priority order), then suffix match
+    let match: THREE.Bone | undefined;
+    for (const alias of normalizedAliases) {
+      match = boneObjects.find((b) => !usedBones.has(b) && normalizeBoneName(b.name) === alias);
+      if (match) break;
+    }
+    if (!match) {
+      match = boneObjects.find((b) => {
+        if (usedBones.has(b)) return false;
+        const n = normalizeBoneName(b.name);
+        return normalizedAliases.some((a) => n.endsWith(a));
+      });
+    }
     if (match) {
       bones[canonicalId] = match;
+      usedBones.add(match);
     }
   }
 
