@@ -1,3 +1,4 @@
+import type { DifficultyLevel, FieldFormationId, GameControlMode } from '@/ai/types';
 import type { BattingShotType, BowlingStyle } from '@/physics/CricketBallPhysics';
 import type { GameplayUiState } from '@/gameplay/GameplayController';
 
@@ -6,6 +7,12 @@ export interface MatchHudHandlers {
   onShot: (shot: BattingShotType) => void;
   onToggleBowlingStyle: () => void;
   onNextInningsOrRestart: () => void;
+  onDifficultyChange?: (level: DifficultyLevel) => void;
+  onControlModeChange?: (mode: GameControlMode) => void;
+  onFieldChange?: (field: FieldFormationId) => void;
+  onOpenScorecard?: () => void;
+  onOpenHighlights?: () => void;
+  onDeclareTest?: () => void;
 }
 
 /**
@@ -37,6 +44,34 @@ export class MatchHud {
     this.wrapper.hidden = true;
     this.wrapper.innerHTML = `
       <div class="mh-callout" data-el="callout" hidden></div>
+
+      <div class="mh-meta-strip">
+        <span class="mh-comm-ticker" data-el="comm">Ready for play — Bowl to begin!</span>
+        <div class="mh-meta-controls">
+          <select class="mh-mini-sel" data-el="diff-sel" title="AI Difficulty">
+            <option value="EASY">AI: Easy</option>
+            <option value="NORMAL" selected>AI: Normal</option>
+            <option value="HARD">AI: Hard</option>
+            <option value="PRO">AI: Pro</option>
+          </select>
+          <select class="mh-mini-sel" data-el="mode-sel" title="Play Mode">
+            <option value="human_bat_ai_bowl" selected>You Bat</option>
+            <option value="ai_bat_human_bowl">You Bowl</option>
+            <option value="ai_vs_ai">AI Watch</option>
+          </select>
+          <select class="mh-mini-sel" data-el="field-sel" title="Field Formation">
+            <option value="attacking">Attacking</option>
+            <option value="defensive">Defensive</option>
+            <option value="powerplay" selected>Powerplay</option>
+            <option value="death">Death</option>
+            <option value="spin">Spin</option>
+            <option value="pace">Pace</option>
+          </select>
+          <button type="button" class="mh-mini-btn" data-el="sc-btn" title="Scorecard (B)">Card (B)</button>
+          <button type="button" class="mh-mini-btn" data-el="rpl-btn" title="Replays (H)">Replay (H)</button>
+          <button type="button" class="mh-mini-btn" data-el="decl-btn" hidden>Declare</button>
+        </div>
+      </div>
 
       <div class="mh-bar" aria-label="Match Controls">
         <div class="mh-score-cluster">
@@ -76,6 +111,25 @@ export class MatchHud {
     this.overDotsEl = this.wrapper.querySelector('[data-el="over-dots"]') as HTMLDivElement;
     this.styleBtn = this.wrapper.querySelector('[data-el="style-btn"]') as HTMLButtonElement;
     this.bowlBtn = this.wrapper.querySelector('[data-el="bowl-btn"]') as HTMLButtonElement;
+
+    this.wrapper.querySelector('[data-el="diff-sel"]')?.addEventListener('change', (e) => {
+      this.handlers.onDifficultyChange?.((e.currentTarget as HTMLSelectElement).value as DifficultyLevel);
+    });
+    this.wrapper.querySelector('[data-el="mode-sel"]')?.addEventListener('change', (e) => {
+      this.handlers.onControlModeChange?.((e.currentTarget as HTMLSelectElement).value as GameControlMode);
+    });
+    this.wrapper.querySelector('[data-el="field-sel"]')?.addEventListener('change', (e) => {
+      this.handlers.onFieldChange?.((e.currentTarget as HTMLSelectElement).value as FieldFormationId);
+    });
+    this.wrapper.querySelector('[data-el="sc-btn"]')?.addEventListener('click', () => {
+      this.handlers.onOpenScorecard?.();
+    });
+    this.wrapper.querySelector('[data-el="rpl-btn"]')?.addEventListener('click', () => {
+      this.handlers.onOpenHighlights?.();
+    });
+    this.wrapper.querySelector('[data-el="decl-btn"]')?.addEventListener('click', () => {
+      this.handlers.onDeclareTest?.();
+    });
 
     this.styleBtn.addEventListener('click', this.handleStyleClick);
     this.bowlBtn.addEventListener('click', this.handleBowlClick);
@@ -141,6 +195,26 @@ export class MatchHud {
       .join('');
 
     this.updateBowlingStyle(state.bowlingStyle);
+
+    // Live commentary strip & Test declare button & Replay badge
+    const commEl = this.wrapper.querySelector('[data-el="comm"]') as HTMLSpanElement | null;
+    if (commEl) {
+      commEl.textContent = state.commentaryMuted
+        ? `[Muted] ${state.strategyPhase}`
+        : state.commentaryLine || `${state.strategyPhase} · ${s.strikerName} vs ${s.bowlerName}`;
+    }
+    const fieldSel = this.wrapper.querySelector('[data-el="field-sel"]') as HTMLSelectElement | null;
+    if (fieldSel && document.activeElement !== fieldSel) fieldSel.value = state.fieldFormation;
+    const rplBtn = this.wrapper.querySelector('[data-el="rpl-btn"]') as HTMLButtonElement | null;
+    if (rplBtn) {
+      rplBtn.textContent = state.replayActive
+        ? 'Playing…'
+        : state.highlightCount > 0
+          ? `Replay (${state.highlightCount})`
+          : 'Replay (H)';
+    }
+    const declBtn = this.wrapper.querySelector('[data-el="decl-btn"]') as HTMLButtonElement | null;
+    if (declBtn) declBtn.hidden = !(s.format === 'TEST' && s.status === 'playing' && s.innings < 4);
 
     // Timing bar & delivery label
     this.timingFillEl.style.width = `${Math.round(state.timingProgress * 100)}%`;

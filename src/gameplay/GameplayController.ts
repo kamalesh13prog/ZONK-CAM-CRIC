@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 import type { CricketAnimationState } from '@/assets/types';
 import { MatchSfx } from '@/audio/MatchSfx';
+import { chooseAiBattingShot } from '@/ai/BattingAI';
+import { BowlingAI } from '@/ai/BowlingAI';
+import { evaluateFieldingOutcome, FIELD_FORMATIONS } from '@/ai/FieldingAI';
+import { evaluateMatchStrategy } from '@/ai/MatchStrategyAI';
+import { buildPlayerSkillProfile } from '@/ai/PlayerSkillProfiler';
+import {
+  DIFFICULTY_PRESETS,
+  type DifficultyLevel,
+  type FieldFormationId,
+  type GameControlMode,
+} from '@/ai/types';
+import { CommentaryEngine } from '@/commentary/CommentaryEngine';
 import type { CrowdReaction, MatchFormat } from '@/core/types';
 import { createCricketBallMesh, type CricketBallHandle } from '@/gameplay/createCricketBall';
 import {
@@ -18,6 +30,8 @@ import {
   type BowlingStyle,
   type TimingGrade,
 } from '@/physics/CricketBallPhysics';
+import { ReplaySystem, type ReplayCameraMode } from '@/replay/ReplaySystem';
+import { squadManager } from '@/teams/SquadManager';
 
 export type DeliveryPhase =
   | 'idle'
@@ -39,6 +53,14 @@ export interface GameplayUiState {
   ballPos: THREE.Vector3;
   ballActive: boolean;
   ballHitToBoundary: boolean;
+  difficulty: DifficultyLevel;
+  controlMode: GameControlMode;
+  fieldFormation: FieldFormationId;
+  strategyPhase: string;
+  commentaryLine: string;
+  commentaryMuted: boolean;
+  replayActive: boolean;
+  highlightCount: number;
 }
 
 export interface GameplayHooks {
@@ -62,8 +84,14 @@ const SHOT_TO_ANIM: Record<BattingShotType, CricketAnimationState> = {
   defensive: 'front_foot_defence',
   straight_drive: 'straight_drive',
   cover_drive: 'cover_drive',
+  on_drive: 'straight_drive',
   pull_shot: 'pull_shot',
+  hook_shot: 'pull_shot',
   cut_shot: 'cut_shot',
+  late_cut: 'cut_shot',
+  sweep: 'pull_shot',
+  reverse_sweep: 'cut_shot',
+  lofted_drive: 'straight_drive',
 };
 
 /**
@@ -80,6 +108,22 @@ export class GameplayController {
   readonly physics = new CricketBallPhysics();
   readonly match: MatchEngine;
   readonly sfx = new MatchSfx();
+  readonly bowlingAi = new BowlingAI();
+  readonly commentary = new CommentaryEngine();
+  readonly replay = new ReplaySystem();
+
+  private difficulty: DifficultyLevel = 'NORMAL';
+  private controlMode: GameControlMode = 'human_bat_ai_bowl';
+  private fieldFormation: FieldFormationId = 'powerplay';
+  private lastStrategyPhase = 'T20 Powerplay';
+  private aiBatterTargetOffsetZ = 0;
+  private aiBatterChosenShot: BattingShotType | 'leave' = 'defensive';
+  private lastStrikeWasEdge = false;
+  private lastStrikeWasLofted = false;
+  private maxHitHeightY = 0;
+  private aiAutoBowlTimer = 0;
+  private lastBatterMilestone50 = new Set<string>();
+  private lastBatterMilestone100 = new Set<string>();
 
   private readonly hooks: GameplayHooks;
   private readonly ballHandle: CricketBallHandle;
@@ -190,6 +234,79 @@ export class GameplayController {
     return this.bowlingStyle;
   }
 
+  setDifficulty(level: DifficultyLevel): void {
+    this.difficulty = level;
+    this.emitUi();
+  }
+
+  getDifficulty(): DifficultyLevel {
+    return this.difficulty;
+  }
+
+  setControlMode(mode: GameControlMode): void {
+    this.controlMode = mode;
+    this.emitUi();
+  }
+
+  getControlMode(): GameControlMode {
+    return this.controlMode;
+  }
+
+  setFieldFormation(id: FieldFormationId): void {
+    if (!FIELD_FORMATIONS[id]) return;
+    this.fieldFormation = id;
+    this.emitUi();
+  }
+
+  getFieldFormation(): FieldFormationId {
+    return this.fieldFormation;
+  }
+
+  toggleCommentaryMute(): boolean {
+    const next = !this.commentary.isMuted();
+    this.commentary.setMuted(next);
+    this.emitUi();
+    return next;
+  }
+
+  declareTestInnings(): boolean {
+    const ok = this.match.declareInnings();
+    if (ok) {
+      this.commentary.emit('innings_break', { summary: 'Innings declared!' });
+      this.hooks.onScoreChanged(this.match.getSnapshot());
+      this.emitUi();
+    }
+    return ok;
+  }
+
+  startHighlightReplay(id: string, speed: number, cam: ReplayCameraMode): void {
+    this.replay.setSpeed(speed);
+    this.replay.setCameraMode(cam);
+    const clip = this.replay.startReplay(id);
+    if (clip) {
+      this.ballHandle.group.visible = true;
+      this.clearTrail();
+      this.hooks.onAutoCameraEvent?.(cam === 'boundary' ? 'boundary_cam' : 'hit_track');
+      this.emitUi();
+    }
+  }
+
+  stopHighlightReplay(): void {
+    this.replay.stopReplay();
+    this.ballHandle.group.visible = false;
+    this.hooks.onAutoCameraEvent?.('reset_field');
+    this.emitUi();
+  }
+
+  private syncRealPlayersToMatch(): void {
+    const onPitch = squadManager.getActiveOnPitchInfo();
+    this.match.setActivePlayers(
+      { id: onPitch.striker?.id ?? 'striker', name: onPitch.striker?.fullName ?? 'Striker' },
+      { id: onPitch.nonstriker?.id ?? 'nonstriker', name: onPitch.nonstriker?.fullName ?? 'Non-Striker' },
+      { id: onPitch.bowler?.id ?? 'bowler', name: onPitch.bowler?.fullName ?? 'Bowler' },
+    );
+  }
+
   setSfxEnabled(enabled: boolean): void {
     this.sfx.setEnabled(enabled);
   }
@@ -199,18 +316,32 @@ export class GameplayController {
   }
 
   startMatch(): void {
+    this.replay.stopReplay();
+    this.bowlingAi.reset();
+    this.commentary.clear();
+    this.lastBatterMilestone50.clear();
+    this.lastBatterMilestone100.clear();
+    this.syncRealPlayersToMatch();
     this.match.startMatch();
     this.resetBallToIdle();
-    this.hooks.onScoreChanged(this.match.getSnapshot());
+    const snap = this.match.getSnapshot();
+    this.commentary.emit('match_start', { bowler: snap.bowlerName, overTag: snap.oversText });
+    this.hooks.onScoreChanged(snap);
     this.emitUi();
     this.bowlNextBall();
   }
 
   startSecondInnings(): void {
-    this.match.startSecondInnings();
+    this.match.startSecondInnings(true);
+    this.syncRealPlayersToMatch();
     this.resetBallToIdle();
-    this.hooks.onScoreChanged(this.match.getSnapshot());
-    this.lastCallout = '2ND INNINGS · CHASE BEGINS';
+    const snap = this.match.getSnapshot();
+    this.commentary.emit('innings_break', {
+      summary: `Innings ${snap.innings} begins${snap.targetRuns ? ` · Target ${snap.targetRuns}` : ''}`,
+      overTag: snap.oversText,
+    });
+    this.hooks.onScoreChanged(snap);
+    this.lastCallout = `INNINGS ${snap.innings} · PLAY`;
     this.lastCalloutKind = 'good';
     this.emitUi();
     this.bowlNextBall();
@@ -272,13 +403,58 @@ export class GameplayController {
     this.clearTrail();
     this.shotAttemptedThisBall = false;
     this.ballHitToBoundary = false;
+    this.lastStrikeWasEdge = false;
+    this.lastStrikeWasLofted = false;
+    this.maxHitHeightY = 0;
     this.lastTimingGrade = null;
     this.lastCallout = '';
     this.lastCalloutKind = 'neutral';
     this.releaseTriggered = false;
+    this.syncRealPlayersToMatch();
 
-    const delivery = this.physics.planDelivery(this.bowlingStyle);
+    const curSnap = this.match.getSnapshot();
+    const onPitch = squadManager.getActiveOnPitchInfo();
+    const batterProfile = buildPlayerSkillProfile(onPitch.striker);
+    const bowlerProfile = buildPlayerSkillProfile(onPitch.bowler);
+    const diffCfg = DIFFICULTY_PRESETS[this.difficulty];
+    const strategy = evaluateMatchStrategy({
+      format: curSnap.format,
+      innings: curSnap.innings,
+      runs: curSnap.runs,
+      wickets: curSnap.wickets,
+      oversCompleted: curSnap.oversCompleted,
+      ballsInOver: curSnap.ballsInOver,
+      maxOvers: curSnap.maxOvers,
+      targetRuns: curSnap.targetRuns,
+      currentRunRate: curSnap.currentRunRate,
+      requiredRunRate: curSnap.requiredRunRate,
+      leadRuns: 0,
+    });
+    this.lastStrategyPhase = strategy.phaseName;
+    if (this.controlMode !== 'ai_bat_human_bowl') {
+      this.fieldFormation = strategy.recommendedField;
+    }
+
+    const bowlPlan = this.bowlingAi.chooseDelivery(
+      this.bowlingStyle,
+      bowlerProfile,
+      batterProfile,
+      strategy,
+      diffCfg,
+    );
+    const delivery = this.physics.planDelivery(
+      this.bowlingStyle,
+      bowlPlan.deliveryId,
+      bowlPlan.accuracyJitterScale,
+    );
     this.currentDelivery = delivery;
+
+    // Precompute intelligent AI batting plan if AI is batting
+    const batPlan = chooseAiBattingShot(delivery, batterProfile, strategy, diffCfg);
+    this.aiBatterChosenShot = batPlan.shot;
+    this.aiBatterTargetOffsetZ = batPlan.timingOffsetZ;
+
+    this.replay.startRecording();
     this.runupStartZ = delivery.preset.style === 'pace' ? -18.2 : -13.1;
     this.phase = 'bowler_runup';
     this.phaseTimer = 0;
@@ -312,7 +488,13 @@ export class GameplayController {
     }
 
     this.shotAttemptedThisBall = true;
-    const strike = this.physics.evaluateBatStrike(shot);
+    const onPitch = squadManager.getActiveOnPitchInfo();
+    const batterProfile = buildPlayerSkillProfile(onPitch.striker);
+    const strike = this.physics.evaluateBatStrike(shot, {
+      power: batterProfile.power,
+      timing: batterProfile.timing,
+      defense: batterProfile.defense,
+    });
     if (!strike || strike.grade === 'MISS') {
       this.lastTimingGrade = 'MISS';
       this.lastCallout = 'SWING & MISS!';
@@ -321,6 +503,9 @@ export class GameplayController {
       return;
     }
 
+    this.lastStrikeWasEdge = strike.isEdge;
+    this.lastStrikeWasLofted = strike.isLofted;
+    this.maxHitHeightY = this.physics.position.y;
     this.lastTimingGrade = strike.grade;
     this.sfx.playBatHit(strike.powerScalar);
     this.bounceRingMat.opacity = 0;
@@ -336,11 +521,13 @@ export class GameplayController {
     this.hooks.triggerFielderReaction();
 
     const powerText =
-      strike.grade === 'PERFECT'
-        ? `PERFECT · ${strike.exitSpeedKmh} KM/H`
-        : `${strike.grade} · ${strike.exitSpeedKmh} KM/H`;
+      strike.contactKind === 'THIN_EDGE' || strike.contactKind === 'THICK_EDGE'
+        ? `${strike.contactKind.replace('_', ' ')}!`
+        : strike.grade === 'PERFECT'
+          ? `PERFECT · ${strike.exitSpeedKmh} KM/H`
+          : `${strike.grade} · ${strike.exitSpeedKmh} KM/H`;
     this.lastCallout = shot === 'defensive' ? 'SOLID DEFENCE' : powerText;
-    this.lastCalloutKind = strike.grade === 'PERFECT' ? 'good' : 'neutral';
+    this.lastCalloutKind = strike.isEdge ? 'extra' : strike.grade === 'PERFECT' ? 'good' : 'neutral';
 
     if (strike.grade === 'PERFECT' && shot !== 'defensive') {
       this.hooks.triggerCrowdReaction('cheer');
@@ -373,6 +560,56 @@ export class GameplayController {
     }
 
     const snap = this.match.getSnapshot();
+    const delLabel = this.currentDelivery?.preset.label ?? 'delivery';
+    const cCtx = {
+      batter: snap.strikerName,
+      bowler: snap.bowlerName,
+      delivery: delLabel,
+      runs: rec.runs,
+      rrr: snap.requiredRunRate,
+      overTag: snap.oversText,
+    };
+
+    if (rec.kind === 'six') {
+      this.commentary.emit('six', cCtx);
+      this.replay.saveHighlight('six', 'SIX! MAXIMUM!', snap.oversText, delLabel, snap.strikerName, snap.bowlerName);
+    } else if (rec.kind === 'four') {
+      this.commentary.emit('four', cCtx);
+      this.replay.saveHighlight('four', 'FOUR! BOUNDARY!', snap.oversText, delLabel, snap.strikerName, snap.bowlerName);
+    } else if (rec.kind === 'wicket') {
+      const wType = /caught/i.test(rec.label) ? 'catch' : /run\s*out/i.test(rec.label) ? 'run_out' : 'wicket';
+      this.commentary.emit(wType, cCtx);
+      this.replay.saveHighlight(wType, rec.label, snap.oversText, delLabel, snap.strikerName, snap.bowlerName);
+    } else if (rec.kind === 'wide') {
+      this.commentary.emit('wide', cCtx);
+    } else if (rec.kind === 'no_ball') {
+      this.commentary.emit('no_ball', cCtx);
+    } else if (rec.runs === 0) {
+      this.commentary.emit('dot', cCtx);
+    } else if (rec.runs === 1) {
+      this.commentary.emit('single', cCtx);
+    } else if (rec.runs === 2) {
+      this.commentary.emit('double', cCtx);
+    } else {
+      this.commentary.emit('three', cCtx);
+    }
+
+    // Check milestones (50, 100) & match result commentary
+    for (const row of snap.battingCard) {
+      if (row.runs >= 100 && !this.lastBatterMilestone100.has(row.playerId)) {
+        this.lastBatterMilestone100.add(row.playerId);
+        this.commentary.emit('century', { batter: row.name, overTag: snap.oversText });
+      } else if (row.runs >= 50 && !this.lastBatterMilestone50.has(row.playerId)) {
+        this.lastBatterMilestone50.add(row.playerId);
+        this.commentary.emit('fifty', { batter: row.name, overTag: snap.oversText });
+      }
+    }
+    if (snap.status === 'finished') {
+      this.commentary.emit('match_result', { summary: snap.resultText, overTag: snap.oversText });
+    } else if (snap.status === 'innings_break') {
+      this.commentary.emit('innings_break', { summary: snap.resultText, overTag: snap.oversText });
+    }
+
     this.hooks.onScoreChanged(snap);
     this.emitUi();
   }
@@ -386,6 +623,17 @@ export class GameplayController {
   }
 
   update(dt: number): void {
+    // Handle Replay Mode playback cleanly without modifying live MatchEngine state!
+    if (this.replay.isActive()) {
+      const rp = this.replay.tick(dt);
+      if (rp) {
+        this.ballHandle.group.visible = true;
+        this.ballHandle.group.position.set(rp.x, rp.y, rp.z);
+        this.pushTrailPoint(this.ballHandle.group.position);
+      }
+      return;
+    }
+
     // Fade bat-ball impact flash
     if (this.impactFlashTimer > 0) {
       this.impactFlashTimer = Math.max(0, this.impactFlashTimer - dt);
@@ -423,6 +671,28 @@ export class GameplayController {
     if (this.phase === 'ball_in_flight' || this.phase === 'ball_hit') {
       this.phaseTimer += dt;
       const events = this.physics.step(dt);
+      this.replay.sampleBallPosition(this.physics.position.x, this.physics.position.y, this.physics.position.z, dt);
+      if (this.physics.position.y > this.maxHitHeightY) {
+        this.maxHitHeightY = this.physics.position.y;
+      }
+
+      // Autonomous AI Batting trigger (in AI-bat modes)
+      if (
+        this.phase === 'ball_in_flight' &&
+        !this.shotAttemptedThisBall &&
+        (this.controlMode === 'ai_bat_human_bowl' || this.controlMode === 'ai_vs_ai')
+      ) {
+        const triggerZ = 7.85 + this.aiBatterTargetOffsetZ;
+        if (this.physics.position.z >= triggerZ) {
+          if (this.aiBatterChosenShot === 'leave') {
+            this.shotAttemptedThisBall = true;
+            this.lastCallout = 'LEFT ALONE';
+            this.lastCalloutKind = 'neutral';
+          } else {
+            this.playShot(this.aiBatterChosenShot);
+          }
+        }
+      }
 
       this.ballHandle.group.position.copy(this.physics.position);
       this.ballHandle.group.rotateOnAxis(
@@ -471,9 +741,31 @@ export class GameplayController {
       if (this.phase === 'ball_hit') {
         this.shotPendingTimeout -= dt;
         if (this.physics.isStopped() || this.shotPendingTimeout <= 0) {
-          const runs = this.physics.estimateFieldedRuns();
-          const rec = this.match.recordRuns(runs, this.currentDelivery?.isNoBall);
-          this.resolveEvent(rec);
+          const onPitch = squadManager.getActiveOnPitchInfo();
+          const fldProfile = buildPlayerSkillProfile(onPitch.keeper);
+          const fld = evaluateFieldingOutcome(
+            this.physics.position.x,
+            this.physics.position.z,
+            this.maxHitHeightY,
+            this.lastStrikeWasLofted && !this.physics.hasBouncedSinceHit,
+            false,
+            this.lastStrikeWasEdge,
+            this.fieldFormation,
+            fldProfile,
+            DIFFICULTY_PRESETS[this.difficulty],
+          );
+          if (fld.caught) {
+            this.sfx.playWicket();
+            const rec = this.match.recordWicket(`CAUGHT (${fld.nearestRole})!`, this.currentDelivery?.isNoBall);
+            this.resolveEvent(rec);
+          } else if (fld.runOut) {
+            this.sfx.playWicket();
+            const rec = this.match.recordWicket(`RUN OUT (${fld.nearestRole})!`, this.currentDelivery?.isNoBall);
+            this.resolveEvent(rec);
+          } else {
+            const rec = this.match.recordRuns(fld.runs, this.currentDelivery?.isNoBall);
+            this.resolveEvent(rec);
+          }
           return;
         }
       }
@@ -491,6 +783,14 @@ export class GameplayController {
       // Keep ball softly hidden after 1.6s
       if (this.phaseTimer > 1.8 && this.ballHandle.group.visible) {
         this.ballHandle.group.visible = false;
+      }
+      // In AI vs AI watch mode, auto-bowl the next delivery smoothly
+      if (this.controlMode === 'ai_vs_ai' && this.match.getSnapshot().status === 'playing') {
+        this.aiAutoBowlTimer += dt;
+        if (this.aiAutoBowlTimer >= 2.2) {
+          this.aiAutoBowlTimer = 0;
+          this.bowlNextBall();
+        }
       }
     }
   }
@@ -518,6 +818,14 @@ export class GameplayController {
       ballPos: this.physics.position.clone(),
       ballActive: this.isBallActive(),
       ballHitToBoundary: this.ballHitToBoundary,
+      difficulty: this.difficulty,
+      controlMode: this.controlMode,
+      fieldFormation: this.fieldFormation,
+      strategyPhase: this.lastStrategyPhase,
+      commentaryLine: this.commentary.getLatest()?.text ?? '',
+      commentaryMuted: this.commentary.isMuted(),
+      replayActive: this.replay.isActive(),
+      highlightCount: this.replay.getHighlights().length,
     });
   }
 

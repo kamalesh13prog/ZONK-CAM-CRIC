@@ -5,6 +5,7 @@ import { AssetStudioModal } from './ui/AssetStudioModal';
 import { BroadcastChrome } from './ui/BroadcastChrome';
 import { MatchHud } from './ui/MatchHud';
 import { StadiumHud } from './ui/StadiumHud';
+import { ScorecardModal } from './ui/ScorecardModal';
 import { TeamSelectionModal } from './ui/TeamSelectionModal';
 import { TournamentModal } from './ui/TournamentModal';
 import { getTeamMeta } from './database/playersDatabase';
@@ -32,6 +33,14 @@ async function bootstrap(): Promise<void> {
   const assetStudio = new AssetStudioModal(hudRoot);
   let teamsModal!: TeamSelectionModal;
   let tournamentModal!: TournamentModal;
+  const scorecardModal = new ScorecardModal(hudRoot, {
+    onGetSnapshot: () => engine.getScoreSnapshot(),
+    onGetCommentary: () => engine.getCommentaryFeed(),
+    onGetHighlights: () => engine.getReplayHighlights(),
+    onToggleCommentaryMute: () => engine.toggleCommentaryMute(),
+    onPlayReplay: (id, spd, cam) => engine.startHighlightReplay(id, spd, cam),
+    onStopReplay: () => engine.stopHighlightReplay(),
+  });
 
   // Live tournament match tracking (captures strictly real played innings & ball events)
   interface ActiveTournamentMatch {
@@ -80,6 +89,12 @@ async function bootstrap(): Promise<void> {
       matchHud.updateBowlingStyle(next);
     },
     onNextInningsOrRestart: () => engine.startSecondInningsOrRestart(),
+    onDifficultyChange: (lvl) => engine.setDifficulty(lvl),
+    onControlModeChange: (mode) => engine.setControlMode(mode),
+    onFieldChange: (f) => engine.setFieldFormation(f),
+    onOpenScorecard: () => scorecardModal.open('scorecard'),
+    onOpenHighlights: () => scorecardModal.open('highlights'),
+    onDeclareTest: () => engine.declareTestInnings(),
   });
 
   const hud = new StadiumHud(
@@ -261,6 +276,7 @@ async function bootstrap(): Promise<void> {
       snap.bestRuns,
       `${snap.battingTeam} ${snap.runs}/${snap.wickets} (${snap.oversText})`,
     );
+    scorecardModal.refreshIfOpen();
 
     if (!activeTrnMatch) return;
     const totalBalls = snap.oversCompleted * 6 + snap.ballsInOver;
@@ -314,7 +330,7 @@ async function bootstrap(): Promise<void> {
 
     if (snap.innings === 1 && snap.status === 'innings_break') {
       activeTrnMatch.firstInnings = toSummary(activeTrnMatch.batFirst);
-    } else if (snap.innings === 2 && snap.status === 'finished') {
+    } else if (snap.innings >= 2 && snap.status === 'finished') {
       const inn1 = activeTrnMatch.firstInnings ?? {
         teamId: activeTrnMatch.batFirst,
         runs: Math.max(0, (snap.targetRuns ?? 1) - 1),
@@ -410,12 +426,17 @@ async function bootstrap(): Promise<void> {
       teamsModal.toggle();
     } else if (k === 'l') {
       tournamentModal.toggle();
+    } else if (k === 'b') {
+      scorecardModal.toggle();
+    } else if (k === 'h') {
+      scorecardModal.open('highlights');
     }
   };
   window.addEventListener('keydown', onStudioHotkey);
 
   window.addEventListener('beforeunload', () => {
     window.removeEventListener('keydown', onStudioHotkey);
+    scorecardModal.dispose();
     tournamentModal.dispose();
     teamsModal.dispose();
     matchHud.dispose();

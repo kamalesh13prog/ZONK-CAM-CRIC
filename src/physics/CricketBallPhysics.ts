@@ -5,12 +5,19 @@ export type BowlingStyle = 'pace' | 'spin';
 
 export type DeliveryTypeId =
   | 'fast_seam'
+  | 'good_length'
+  | 'full_length'
+  | 'short_ball'
   | 'outswinger'
   | 'inswinger'
   | 'yorker'
+  | 'wide_yorker'
   | 'bouncer'
+  | 'slower_ball'
   | 'off_spin'
   | 'leg_spin'
+  | 'left_arm_orthodox'
+  | 'left_arm_wrist_spin'
   | 'googly';
 
 export interface DeliveryPreset {
@@ -158,26 +165,149 @@ export const DELIVERY_PRESETS: Record<DeliveryTypeId, DeliveryPreset> = {
     spinRpm: 2550,
     seamTilt: -0.55,
   },
+  good_length: {
+    id: 'good_length',
+    label: 'Good Length',
+    style: 'pace',
+    speedKmhMin: 136,
+    speedKmhMax: 144,
+    pitchTargetX: 0.22,
+    pitchTargetZ: 3.1,
+    swingAccelX: 0.9,
+    dipAccelY: 0,
+    bounceDeviationX: 1.0,
+    bounceRestitution: 0.63,
+    spinRpm: 860,
+    seamTilt: 0.22,
+  },
+  full_length: {
+    id: 'full_length',
+    label: 'Full Length',
+    style: 'pace',
+    speedKmhMin: 134,
+    speedKmhMax: 142,
+    pitchTargetX: 0.16,
+    pitchTargetZ: 5.8,
+    swingAccelX: 1.4,
+    dipAccelY: 0,
+    bounceDeviationX: 0.4,
+    bounceRestitution: 0.58,
+    spinRpm: 900,
+    seamTilt: 0.15,
+  },
+  short_ball: {
+    id: 'short_ball',
+    label: 'Short Ball',
+    style: 'pace',
+    speedKmhMin: 137,
+    speedKmhMax: 145,
+    pitchTargetX: 0.08,
+    pitchTargetZ: -0.8,
+    swingAccelX: 0.2,
+    dipAccelY: 0,
+    bounceDeviationX: 0.55,
+    bounceRestitution: 0.7,
+    spinRpm: 780,
+    seamTilt: 0.12,
+  },
+  wide_yorker: {
+    id: 'wide_yorker',
+    label: 'Wide Yorker',
+    style: 'pace',
+    speedKmhMin: 135,
+    speedKmhMax: 143,
+    pitchTargetX: 0.76,
+    pitchTargetZ: 8.2,
+    swingAccelX: 0.65,
+    dipAccelY: 0,
+    bounceDeviationX: 0.15,
+    bounceRestitution: 0.49,
+    spinRpm: 940,
+    seamTilt: 0.18,
+  },
+  slower_ball: {
+    id: 'slower_ball',
+    label: 'Slower Ball',
+    style: 'pace',
+    speedKmhMin: 108,
+    speedKmhMax: 118,
+    pitchTargetX: 0.18,
+    pitchTargetZ: 3.9,
+    swingAccelX: 0.55,
+    dipAccelY: 1.4,
+    bounceDeviationX: -1.1,
+    bounceRestitution: 0.55,
+    spinRpm: 1650,
+    seamTilt: -0.35,
+  },
+  left_arm_orthodox: {
+    id: 'left_arm_orthodox',
+    label: 'Left-Arm Orthodox',
+    style: 'spin',
+    speedKmhMin: 83,
+    speedKmhMax: 91,
+    pitchTargetX: -0.25,
+    pitchTargetZ: 4.8,
+    swingAccelX: -0.3,
+    dipAccelY: 1.7,
+    bounceDeviationX: 3.1,
+    bounceRestitution: 0.67,
+    spinRpm: 2300,
+    seamTilt: 0.58,
+  },
+  left_arm_wrist_spin: {
+    id: 'left_arm_wrist_spin',
+    label: 'Wrist Spin',
+    style: 'spin',
+    speedKmhMin: 80,
+    speedKmhMax: 88,
+    pitchTargetX: 0.4,
+    pitchTargetZ: 5.0,
+    swingAccelX: 0.45,
+    dipAccelY: 2.0,
+    bounceDeviationX: -3.5,
+    bounceRestitution: 0.7,
+    spinRpm: 2650,
+    seamTilt: -0.68,
+  },
 };
 
 export const PACE_DELIVERIES: DeliveryTypeId[] = [
   'fast_seam',
+  'good_length',
+  'full_length',
+  'short_ball',
   'outswinger',
   'inswinger',
   'yorker',
+  'wide_yorker',
   'bouncer',
+  'slower_ball',
 ];
 
-export const SPIN_DELIVERIES: DeliveryTypeId[] = ['off_spin', 'leg_spin', 'googly'];
+export const SPIN_DELIVERIES: DeliveryTypeId[] = [
+  'off_spin',
+  'leg_spin',
+  'left_arm_orthodox',
+  'left_arm_wrist_spin',
+  'googly',
+];
 
 export type BattingShotType =
   | 'defensive'
   | 'straight_drive'
   | 'cover_drive'
+  | 'on_drive'
   | 'pull_shot'
-  | 'cut_shot';
+  | 'hook_shot'
+  | 'cut_shot'
+  | 'late_cut'
+  | 'sweep'
+  | 'reverse_sweep'
+  | 'lofted_drive';
 
 export type TimingGrade = 'PERFECT' | 'GOOD' | 'EARLY' | 'LATE' | 'MISS';
+export type BatContactKind = 'CLEAN' | 'THICK_EDGE' | 'THIN_EDGE' | 'MISTIMED' | 'DEFENCE' | 'MISS';
 
 export interface ActiveDelivery {
   preset: DeliveryPreset;
@@ -224,21 +354,25 @@ export class CricketBallPhysics {
 
   private readonly tmpPrev = new THREE.Vector3();
 
-  planDelivery(style: BowlingStyle, forcedId?: DeliveryTypeId): ActiveDelivery {
+  planDelivery(
+    style: BowlingStyle,
+    forcedId?: DeliveryTypeId,
+    accuracyJitterScale = 1.0,
+  ): ActiveDelivery {
     const pool = style === 'pace' ? PACE_DELIVERIES : SPIN_DELIVERIES;
     const id = forcedId ?? pool[Math.floor(Math.random() * pool.length)];
     const preset = DELIVERY_PRESETS[id];
 
     const speedKmh = THREE.MathUtils.lerp(preset.speedKmhMin, preset.speedKmhMax, Math.random());
-    const isNoBall = Math.random() < 0.055;
-    const isWideTarget = !isNoBall && Math.random() < 0.07;
+    const isNoBall = Math.random() < 0.045 * Math.min(1.5, accuracyJitterScale);
+    const isWideTarget = !isNoBall && Math.random() < 0.055 * Math.min(1.5, accuracyJitterScale);
 
     const releaseX = preset.style === 'pace' ? -0.46 : -0.34;
     const releaseY = preset.style === 'pace' ? 2.06 : 1.96;
     const releaseZ = isNoBall ? BOWLER_RELEASE_Z + 0.55 : BOWLER_RELEASE_Z;
 
-    const jitterX = (Math.random() - 0.5) * 0.22;
-    const jitterZ = (Math.random() - 0.5) * 0.9;
+    const jitterX = (Math.random() - 0.5) * 0.22 * accuracyJitterScale;
+    const jitterZ = (Math.random() - 0.5) * 0.9 * accuracyJitterScale;
     const wideOffsetX = isWideTarget ? (Math.random() > 0.5 ? 1.05 : -1.05) : 0;
 
     return {
@@ -292,87 +426,157 @@ export class CricketBallPhysics {
    */
   evaluateBatStrike(
     shot: BattingShotType,
-  ): { grade: TimingGrade; exitSpeedKmh: number; powerScalar: number } | null {
+    batterAttrs?: { power?: number; timing?: number; defense?: number },
+  ): {
+    grade: TimingGrade;
+    contactKind: BatContactKind;
+    exitSpeedKmh: number;
+    powerScalar: number;
+    isEdge: boolean;
+    isLofted: boolean;
+  } | null {
     if (this.wasHitByBat || this.isDead || !this.activeDelivery) return null;
 
-    // Distance along pitch to ideal impact plane (slightly ahead of popping crease)
-    const idealImpactZ = shot === 'pull_shot' || shot === 'cut_shot' ? 8.1 : 7.8;
+    const pwrMul = THREE.MathUtils.lerp(0.84, 1.18, ((batterAttrs?.power ?? 76) - 45) / 55);
+    const timBonus = THREE.MathUtils.lerp(-0.08, 0.14, ((batterAttrs?.timing ?? 76) - 50) / 50);
+
+    // Distance along pitch to ideal impact plane (spatial contact zone)
+    const idealImpactZ =
+      shot === 'pull_shot' || shot === 'hook_shot' || shot === 'cut_shot' || shot === 'late_cut'
+        ? 8.15
+        : shot === 'sweep' || shot === 'reverse_sweep'
+          ? 7.95
+          : 7.8;
     const deltaZ = this.position.z - idealImpactZ;
 
-    // Allow realistic swing window across ~3.2m of approach
-    if (deltaZ < -2.35 || deltaZ > 1.7) {
-      return { grade: 'MISS', exitSpeedKmh: 0, powerScalar: 0 };
+    // Spatial reach check — pressing a button way too early/late genuinely misses!
+    if (deltaZ < -2.15 || deltaZ > 1.55) {
+      return { grade: 'MISS', contactKind: 'MISS', exitSpeedKmh: 0, powerScalar: 0, isEdge: false, isLofted: false };
     }
 
-    // Wide balls far off the body are harder to middle
     const horizOffset = Math.abs(this.position.x + 0.12);
-    if (horizOffset > 1.18) {
-      return { grade: 'MISS', exitSpeedKmh: 0, powerScalar: 0 };
+    if (horizOffset > 1.14) {
+      return { grade: 'MISS', contactKind: 'MISS', exitSpeedKmh: 0, powerScalar: 0, isEdge: false, isLofted: false };
     }
 
     const absDelta = Math.abs(deltaZ);
+    const sweetHalf = Math.max(0.32, 0.44 + timBonus);
+    const goodHalf = Math.max(0.7, 0.88 + timBonus);
     let grade: TimingGrade;
     let powerScalar: number;
+    let contactKind: BatContactKind = 'CLEAN';
+    let isEdge = false;
 
-    if (absDelta <= 0.42 && horizOffset <= 0.92) {
+    if (absDelta <= sweetHalf && horizOffset <= 0.88) {
       grade = 'PERFECT';
-      powerScalar = 1.0;
-    } else if (absDelta <= 0.88) {
+      powerScalar = 1.0 * pwrMul;
+      contactKind = 'CLEAN';
+    } else if (absDelta <= goodHalf) {
       grade = 'GOOD';
-      powerScalar = 0.78;
+      powerScalar = 0.78 * pwrMul;
+      if (horizOffset > 0.78 && Math.random() < 0.28) {
+        contactKind = 'THICK_EDGE';
+        isEdge = true;
+      }
     } else if (deltaZ < 0) {
       grade = 'EARLY';
-      powerScalar = 0.46;
+      powerScalar = 0.44 * pwrMul;
+      contactKind = Math.random() < 0.4 ? 'THICK_EDGE' : 'MISTIMED';
+      isEdge = contactKind === 'THICK_EDGE';
     } else {
       grade = 'LATE';
-      powerScalar = 0.42;
+      powerScalar = 0.39 * pwrMul;
+      contactKind = Math.random() < 0.48 ? 'THIN_EDGE' : 'MISTIMED';
+      isEdge = contactKind === 'THIN_EDGE';
     }
 
-    // Slightly penalize extreme height mismatch for ground drives vs pull/cut
+    // Defensive block
     if (shot === 'defensive') {
-      this.velocity.set(
-        (Math.random() - 0.5) * 2.2,
-        1.4 + Math.random() * 1.1,
-        -(2.8 + Math.random() * 1.8),
-      );
+      const defFactor = THREE.MathUtils.lerp(1.3, 0.65, ((batterAttrs?.defense ?? 75) - 50) / 50);
+      if (contactKind === 'THIN_EDGE' && Math.random() < 0.32 * defFactor) {
+        this.velocity.set(1.6 + Math.random() * 2.2, 2.2 + Math.random() * 1.4, 2.4 + Math.random() * 2.2);
+        this.wasHitByBat = true;
+        this.hasBouncedSinceHit = false;
+        return { grade: 'LATE', contactKind: 'THIN_EDGE', exitSpeedKmh: 18, powerScalar: 0.22, isEdge: true, isLofted: true };
+      }
+      this.velocity.set((Math.random() - 0.5) * 2.0, 1.3 + Math.random() * 0.9, -(2.6 + Math.random() * 1.6));
       this.wasHitByBat = true;
       this.hasBouncedSinceHit = false;
-      return { grade: grade === 'EARLY' || grade === 'LATE' ? 'GOOD' : grade, exitSpeedKmh: 16, powerScalar: 0.25 };
+      return {
+        grade: grade === 'EARLY' || grade === 'LATE' ? 'GOOD' : grade,
+        contactKind: 'DEFENCE',
+        exitSpeedKmh: 16,
+        powerScalar: 0.25,
+        isEdge: false,
+        isLofted: false,
+      };
+    }
+
+    // Thin edge behind toward slips/keeper!
+    if (contactKind === 'THIN_EDGE') {
+      this.velocity.set(2.4 + Math.random() * 5.2, 1.8 + Math.random() * 2.4, 6.2 + Math.random() * 6.5);
+      this.wasHitByBat = true;
+      this.hasBouncedSinceHit = false;
+      return {
+        grade,
+        contactKind,
+        exitSpeedKmh: Math.round(this.velocity.length() * 3.6),
+        powerScalar: 0.28,
+        isEdge: true,
+        isLofted: true,
+      };
     }
 
     const baseSpeedByShot: Record<Exclude<BattingShotType, 'defensive'>, number> = {
-      straight_drive: 32.5,
-      cover_drive: 31.5,
-      pull_shot: 34.5,
-      cut_shot: 29.5,
+      straight_drive: 32.0,
+      cover_drive: 31.2,
+      on_drive: 30.8,
+      pull_shot: 34.2,
+      hook_shot: 33.4,
+      cut_shot: 29.4,
+      late_cut: 24.5,
+      sweep: 28.0,
+      reverse_sweep: 27.2,
+      lofted_drive: 35.8,
     };
     const loftByShot: Record<Exclude<BattingShotType, 'defensive'>, [number, number]> = {
-      straight_drive: [5.4, 14.5],
-      cover_drive: [3.8, 11.2],
-      pull_shot: [8.4, 16.5],
-      cut_shot: [3.0, 8.2],
+      straight_drive: [4.8, 13.8],
+      cover_drive: [3.4, 10.6],
+      on_drive: [3.6, 10.8],
+      pull_shot: [8.0, 16.0],
+      hook_shot: [9.5, 17.0],
+      cut_shot: [2.8, 7.8],
+      late_cut: [2.2, 5.8],
+      sweep: [2.8, 9.5],
+      reverse_sweep: [3.5, 10.2],
+      lofted_drive: [11.2, 18.0],
     };
-    // Angles in stadium space: -Z is straight back down the pitch toward bowler/pavilion, +X is off-side/cover, -X is leg-side/mid-wicket
     const azimuthByShot: Record<Exclude<BattingShotType, 'defensive'>, [number, number]> = {
       straight_drive: [-0.22, 0.22],
       cover_drive: [0.46, 0.92],
+      on_drive: [-0.72, -0.25],
       pull_shot: [-1.18, -0.58],
+      hook_shot: [-1.62, -1.05],
       cut_shot: [1.08, 1.56],
+      late_cut: [1.65, 2.25],
+      sweep: [-1.45, -0.82],
+      reverse_sweep: [0.95, 1.52],
+      lofted_drive: [-0.36, 0.36],
     };
 
     const [azMin, azMax] = azimuthByShot[shot];
-    const jitter = grade === 'EARLY' ? -0.18 : grade === 'LATE' ? 0.22 : 0;
+    const jitter = grade === 'EARLY' ? -0.2 : grade === 'LATE' ? 0.24 : 0;
     const azimuth = THREE.MathUtils.lerp(azMin, azMax, Math.random()) + jitter;
 
-    const speed = baseSpeedByShot[shot] * THREE.MathUtils.lerp(0.56, 1.12, powerScalar);
+    const clampedPower = Math.min(1.2, Math.max(0.32, powerScalar));
+    const speed = baseSpeedByShot[shot] * THREE.MathUtils.lerp(0.54, 1.12, Math.min(1, clampedPower));
     const [vyMin, vyMax] = loftByShot[shot];
-    // Perfect timing unlocks clearing the boundary rope for a Six!
     const liftFactor =
       grade === 'PERFECT'
-        ? 0.72 + Math.random() * 0.36
+        ? 0.68 + Math.random() * 0.36
         : grade === 'GOOD'
-          ? 0.25 + Math.random() * 0.42
-          : 0.12 + Math.random() * 0.22;
+          ? 0.22 + Math.random() * 0.42
+          : 0.1 + Math.random() * 0.26;
     const vy = THREE.MathUtils.lerp(vyMin, vyMax, liftFactor);
 
     const vx = Math.sin(azimuth) * speed;
@@ -386,8 +590,11 @@ export class CricketBallPhysics {
 
     return {
       grade,
+      contactKind,
       exitSpeedKmh: Math.round(Math.hypot(vx, vy, vz) * 3.6),
-      powerScalar,
+      powerScalar: clampedPower,
+      isEdge,
+      isLofted: vy >= 7.2 || shot === 'lofted_drive' || shot === 'hook_shot',
     };
   }
 

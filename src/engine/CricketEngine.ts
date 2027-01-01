@@ -28,6 +28,8 @@ import {
 import { buildStadiumScene, type StadiumSceneHandle } from '@/stadium/StadiumScene';
 import type { GameplayUiState } from '@/gameplay/GameplayController';
 import type { MatchScoreSnapshot } from '@/gameplay/MatchEngine';
+import type { DifficultyLevel, FieldFormationId, GameControlMode } from '@/ai/types';
+import type { ReplayCameraMode } from '@/replay/ReplaySystem';
 import type { BattingShotType, BowlingStyle } from '@/physics/CricketBallPhysics';
 import {
   buildBallPreviewScene,
@@ -321,6 +323,42 @@ export class CricketEngine {
 
   getScoreSnapshot(): MatchScoreSnapshot {
     return this.stadium.gameplay.match.getSnapshot();
+  }
+
+  setDifficulty(level: DifficultyLevel): void {
+    this.stadium.gameplay.setDifficulty(level);
+  }
+
+  setControlMode(mode: GameControlMode): void {
+    this.stadium.gameplay.setControlMode(mode);
+  }
+
+  setFieldFormation(formation: FieldFormationId): void {
+    this.stadium.gameplay.setFieldFormation(formation);
+  }
+
+  declareTestInnings(): boolean {
+    return this.stadium.gameplay.declareTestInnings();
+  }
+
+  getCommentaryFeed() {
+    return this.stadium.gameplay.commentary.getFeed(40);
+  }
+
+  toggleCommentaryMute(): boolean {
+    return this.stadium.gameplay.toggleCommentaryMute();
+  }
+
+  getReplayHighlights() {
+    return this.stadium.gameplay.replay.getHighlights();
+  }
+
+  startHighlightReplay(id: string, speed: number, cam: ReplayCameraMode): void {
+    this.stadium.gameplay.startHighlightReplay(id, speed, cam);
+  }
+
+  stopHighlightReplay(): void {
+    this.stadium.gameplay.stopHighlightReplay();
   }
 
   isPostFxEnabled(): boolean {
