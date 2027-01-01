@@ -69,6 +69,8 @@ export function getMaxOversForFormat(format: MatchFormat): number {
  */
 export class MatchEngine {
   private format: MatchFormat;
+  private battingTeamCode = 'IND';
+  private bowlingTeamCode = 'ENG';
   private innings: 1 | 2 = 1;
   private runs = 0;
   private wickets = 0;
@@ -89,6 +91,11 @@ export class MatchEngine {
   setFormat(format: MatchFormat): void {
     this.format = format;
     this.resetMatch();
+  }
+
+  setTeams(battingTeamCode: string, bowlingTeamCode: string): void {
+    this.battingTeamCode = battingTeamCode;
+    this.bowlingTeamCode = bowlingTeamCode;
   }
 
   startMatch(): void {
@@ -213,7 +220,7 @@ export class MatchEngine {
     if (this.innings === 2 && this.targetRuns !== null && this.runs >= this.targetRuns) {
       const wicketsLeft = Math.max(1, 10 - this.wickets);
       this.status = 'finished';
-      this.resultText = `ENG won by ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'}!`;
+      this.resultText = `${this.bowlingTeamCode} won by ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'}!`;
     }
   }
 
@@ -232,7 +239,7 @@ export class MatchEngine {
       this.status = 'finished';
       if (this.targetRuns !== null) {
         const diff = this.targetRuns - 1 - this.runs;
-        if (diff > 0) this.resultText = `IND won by ${diff} run${diff === 1 ? '' : 's'}!`;
+        if (diff > 0) this.resultText = `${this.battingTeamCode} won by ${diff} run${diff === 1 ? '' : 's'}!`;
         else this.resultText = 'MATCH TIED!';
       } else {
         this.resultText = 'MATCH COMPLETE!';
@@ -244,8 +251,8 @@ export class MatchEngine {
     const maxOvers = getMaxOversForFormat(this.format);
     return {
       format: this.format,
-      battingTeam: this.innings === 1 ? 'IND' : 'ENG',
-      bowlingTeam: this.innings === 1 ? 'ENG' : 'IND',
+      battingTeam: this.innings === 1 ? this.battingTeamCode : this.bowlingTeamCode,
+      bowlingTeam: this.innings === 1 ? this.bowlingTeamCode : this.battingTeamCode,
       innings: this.innings,
       runs: this.runs,
       wickets: this.wickets,

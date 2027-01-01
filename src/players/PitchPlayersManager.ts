@@ -18,6 +18,12 @@ import {
 } from './createCricketEquipment';
 import type { CanonicalBoneId } from './characterArchitecture';
 import type { MatchFormat, TimeOfDayPreset } from '@/core/types';
+import {
+  createTorsoJerseyDecals,
+  getTeamJerseyTextures,
+} from '@/jerseys/teamJerseyTextures';
+import { getTeamKit, getTeamKitPalette } from '@/jerseys/teamKits';
+import { squadManager } from '@/teams/SquadManager';
 import { resolvePhysique, type PhysiqueArchetypeId, type PlayerGender } from './physiques';
 
 export interface PitchPlayersHandle {
@@ -26,6 +32,7 @@ export interface PitchPlayersHandle {
   getActivePlayerCount(): number;
   getKitFormat(): MatchFormat;
   setKitFormat(format: MatchFormat): void;
+  setMatchTeams(battingTeamId: string, bowlingTeamId: string): void;
   setSquadGender(gender: PlayerGender): void;
   getSquadGender(): PlayerGender;
   triggerAnimationState(state: CricketAnimationState, slot?: PlayerSlotId): void;
@@ -136,35 +143,75 @@ interface ActivePlayerEntry {
   anim: PlayerAnimationController;
   skeletonHelper: THREE.SkeletonHelper | null;
   equipment: AttachedEquipmentHandle | null;
+  jerseyDecal: { group: THREE.Group; dispose(): void } | null;
   defaultBat: CricketBatHandle | null;
   equippedBatObj: THREE.Object3D | null;
 }
 
 /**
- * Optionally tints a cloned player's jersey/trousers slightly per opposing team or umpire
- * so fielding/bowling side vs batting side read unmistakably on the pitch.
+ * Applies authentic team-specific jersey & trouser fabric PBR maps (cached per team:format)
+ * plus optional chest crest / back jersey number decals onto Spine2_04.
+ * Umpire receives a crisp neutral official dark charcoal kit.
  */
-function applyRoleKitTint(model: THREE.Group, tintHex: string | undefined, format: MatchFormat): void {
+function applyTeamKitMaterial(
+  model: THREE.Group,
+  bones: Partial<Record<CanonicalBoneId, THREE.Bone>>,
+  teamId: string,
+  format: MatchFormat,
+  isUmpire: boolean,
+  jerseyNumber: number | null,
+  playerSurname?: string,
+): { group: THREE.Group; dispose(): void } | null {
+  const texPair = isUmpire ? null : getTeamJerseyTextures(teamId, format);
+  const kit = isUmpire ? null : getTeamKitPalette(teamId, format);
+  const team = isUmpire ? null : getTeamKit(teamId);
+
   model.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const isClothing =
-      /Outfit_Top|Outfit_Bottom/i.test(mesh.name) ||
-      /Outfit_Top|Outfit_Bottom/i.test((mesh.material as THREE.Material)?.name || '');
-    if (!isClothing) return;
+    const nameStr = `${mesh.name} ${(mesh.material as THREE.Material)?.name || ''}`;
+    const isTop = /Outfit_Top/i.test(nameStr);
+    const isBottom = /Outfit_Bottom/i.test(nameStr);
+    if (!isTop && !isBottom) return;
 
     const srcMat = mesh.material as THREE.MeshStandardMaterial;
     const mat = srcMat.clone();
-    if (format === 'TEST') {
-      mat.color.set('#f1f3ef');
+
+    if (isUmpire) {
       mat.map = null;
-    } else if (tintHex) {
-      mat.color.set(tintHex);
-      if (tintHex === '#1f2937') mat.map = null;
+      mat.color.set('#1f2937');
+      mat.roughness = 0.84;
+    } else if (texPair) {
+      mat.color.set('#ffffff');
+      mat.map = isTop ? texPair.topMap : texPair.bottomMap;
+      mat.bumpMap = texPair.bumpMap;
+      mat.bumpScale = 0.008;
+      mat.roughness = 0.78;
+      mat.metalness = 0.02;
     }
     mat.needsUpdate = true;
     mesh.material = mat;
   });
+
+  // Mount crisp chest crest + back jersey number decals onto Spine2_04 (only for team players)
+  if (!isUmpire && team && kit && bones.chest) {
+    const decal = createTorsoJerseyDecals(
+      team,
+      kit,
+      jerseyNumber ?? 10,
+      playerSurname,
+    );
+    // Compensate for Spine2_04 rest scale/world orientation cleanly
+    bones.chest.updateWorldMatrix(true, false);
+    const wScale = new THREE.Vector3();
+    bones.chest.getWorldScale(wScale);
+    const inv = wScale.y > 0.001 ? 1 / wScale.y : 1;
+    decal.group.scale.setScalar(inv);
+    bones.chest.add(decal.group);
+    return decal;
+  }
+
+  return null;
 }
 
 /**
@@ -176,6 +223,8 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
   group.name = 'pitch_players';
 
   let currentFormat: MatchFormat = initialFormat;
+  let battingTeamId = squadManager.getBattingTeamId();
+  let bowlingTeamId = squadManager.getBowlingTeamId();
   let currentGender: PlayerGender = 'male';
   let skeletonVisible = false;
   let disposed = false;
@@ -202,6 +251,7 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     if (!entry) return;
     entry.anim.dispose();
     entry.equipment?.dispose();
+    entry.jerseyDecal?.dispose();
     entry.defaultBat?.dispose();
     if (entry.skeletonHelper) {
       group.remove(entry.skeletonHelper);
@@ -341,10 +391,18 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
   const syncFromRegistry = async () => {
     const gen = ++syncGeneration;
     const assignments = assetRegistry.getAssignments();
+    const activeInfo = squadManager.getActiveOnPitchInfo();
 
     for (let idx = 0; idx < PITCH_SLOTS.length; idx++) {
       const slot = PITCH_SLOTS[idx];
-      const assignedId = assignments.players[slot.id] ?? null;
+      // Honor optional per-player GLB overrides from SquadManager (falling back cleanly to Asset Studio slot)
+      const overrideId =
+        slot.id === 'striker'
+          ? activeInfo.strikerModelId
+          : slot.id === 'bowler'
+            ? activeInfo.bowlerModelId
+            : null;
+      const assignedId = overrideId ?? assignments.players[slot.id] ?? null;
       if (!assignedId) {
         removeEntry(slot.id);
         continue;
@@ -372,24 +430,57 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
         const targetHeight = 1.82 * physique.heightScale;
         normalizeModelTransform(model, targetHeight);
 
-        if (slot.roleTint || currentFormat === 'TEST') {
-          applyRoleKitTint(model, slot.roleTint, currentFormat);
-        }
-
         const { bones } = detectCanonicalBones(model);
+
+        const isUmpire = slot.id === 'umpire';
+        const isBattingSide = slot.id === 'striker' || slot.id === 'nonstriker';
+        const slotTeamId = isBattingSide ? battingTeamId : bowlingTeamId;
+        const slotPlayerRec =
+          slot.id === 'striker'
+            ? activeInfo.striker
+            : slot.id === 'nonstriker'
+              ? activeInfo.nonstriker
+              : slot.id === 'bowler'
+                ? activeInfo.bowler
+                : slot.id === 'wicketkeeper'
+                  ? activeInfo.keeper
+                  : null;
+        const surname = slotPlayerRec
+          ? slotPlayerRec.fullName.trim().split(/\s+/).slice(-1)[0]
+          : undefined;
+        const defaultNum = 10 + idx * 3;
+        const jerseyDecal = applyTeamKitMaterial(
+          model,
+          bones,
+          slotTeamId,
+          currentFormat,
+          isUmpire,
+          slotPlayerRec?.jerseyNumber ?? defaultNum,
+          surname,
+        );
 
         // Capture exact rest-pose world matrices BEFORE root yaw or mixer playback!
         const slotRole: Parameters<typeof attachFullCricketEquipment>[2]['role'] =
           slot.id === 'striker' || slot.id === 'nonstriker' || slot.id === 'wicketkeeper' || slot.id === 'bowler' || slot.id === 'umpire'
             ? slot.id
             : 'fielder';
-        const teamRole: 'batting' | 'fielding' =
-          slot.id === 'striker' || slot.id === 'nonstriker' ? 'batting' : 'fielding';
+        const teamRole: 'batting' | 'fielding' = isBattingSide ? 'batting' : 'fielding';
         const equipment = attachFullCricketEquipment(model, bones, {
           role: slotRole,
           format: currentFormat,
           teamRole,
         });
+        if (!isUmpire) {
+          const kit = getTeamKitPalette(slotTeamId, currentFormat);
+          equipment.applyPalette({
+            helmetShell: kit.helmet,
+            accent: kit.accent,
+            padBase: kit.pads,
+            gloveBase: kit.gloves,
+            shoeAccent: kit.primary === '#f1f3f0' || kit.primary === '#f2f3f0' ? kit.accent : kit.primary,
+            strapColor: '#111827',
+          });
+        }
 
         // Build PlayerAnimationController while the rig is still in pure rest pose
         const anim = new PlayerAnimationController(model, bones, loaded.animations);
@@ -435,6 +526,7 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
           anim,
           skeletonHelper,
           equipment,
+          jerseyDecal,
           defaultBat,
           equippedBatObj,
         });
@@ -469,6 +561,14 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     setKitFormat(format: MatchFormat): void {
       if (currentFormat === format) return;
       currentFormat = format;
+      for (const slotId of Array.from(activeEntries.keys())) {
+        removeEntry(slotId);
+      }
+      void syncFromRegistry();
+    },
+    setMatchTeams(nextBattingTeamId: string, nextBowlingTeamId: string): void {
+      battingTeamId = nextBattingTeamId;
+      bowlingTeamId = nextBowlingTeamId;
       for (const slotId of Array.from(activeEntries.keys())) {
         removeEntry(slotId);
       }

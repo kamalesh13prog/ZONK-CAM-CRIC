@@ -5,6 +5,7 @@ export interface BroadcastChromeHandlers {
   onToggleAudio: () => void;
   onToggleSettings: () => void;
   onToggleAssetStudio: () => void;
+  onToggleTeams?: () => void;
   onToggleFullscreen: () => void;
   onPlayAction: () => void;
   onTogglePaceSpin?: () => void;
@@ -93,6 +94,7 @@ export class BroadcastChrome {
           <button type="button" class="bc-text-btn" data-el="how-btn">Match Menu</button>
         </div>
         <div class="bc-bottom-right">
+          <button type="button" class="bc-settings-btn" data-el="teams-btn">Teams &amp; Squads</button>
           <button type="button" class="bc-settings-btn" data-el="studio-btn">Asset Studio</button>
           <button type="button" class="bc-icon-btn" data-el="sound-btn" title="Toggle Sound (U)" aria-label="Toggle Sound">🔇</button>
           <button type="button" class="bc-icon-btn" data-el="fs-btn" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">⛶</button>
@@ -118,6 +120,7 @@ export class BroadcastChrome {
     this.studioBtn = this.wrapper.querySelector('[data-el="studio-btn"]') as HTMLButtonElement;
     const howBtn = this.wrapper.querySelector('[data-el="how-btn"]') as HTMLButtonElement;
     const paceSpinBtn = this.wrapper.querySelector('[data-el="pace-spin-btn"]') as HTMLButtonElement;
+    const teamsBtn = this.wrapper.querySelector('[data-el="teams-btn"]') as HTMLButtonElement;
 
     this.resumeBtn.addEventListener('click', this.handleResume);
     this.tabWebcamBtn.addEventListener('click', this.handleSelectWebcam);
@@ -128,6 +131,7 @@ export class BroadcastChrome {
     this.studioBtn.addEventListener('click', this.handleOpenStudio);
     howBtn.addEventListener('click', this.handleToggleCard);
     paceSpinBtn.addEventListener('click', this.handlePaceSpin);
+    teamsBtn.addEventListener('click', this.handleOpenTeams);
     window.addEventListener('keydown', this.handleEscape);
 
     this.root.appendChild(this.wrapper);
@@ -182,6 +186,10 @@ export class BroadcastChrome {
     this.handlers.onTogglePaceSpin?.();
   };
 
+  private readonly handleOpenTeams = (): void => {
+    this.handlers.onToggleTeams?.();
+  };
+
   private readonly handleToggleSettings = (): void => {
     this.settingsOpen = !this.settingsOpen;
     this.settingsBtn.textContent = this.settingsOpen ? '▾ Settings' : '▸ Settings';
@@ -231,13 +239,22 @@ export class BroadcastChrome {
     this.camStatusEl.classList.remove('is-live');
   }
 
+  private battingCode = 'IND';
+  private bowlingCode = 'ENG';
+
+  setFixtureTeams(battingCode: string, bowlingCode: string, format: MatchFormat): void {
+    this.battingCode = battingCode;
+    this.bowlingCode = bowlingCode;
+    this.setKitFormat(format);
+  }
+
   setKitFormat(format: MatchFormat): void {
     const label =
       format === 'T20'
-        ? 'IND v ENG · T20 INTERNATIONAL'
+        ? `${this.battingCode} v ${this.bowlingCode} · T20 INTERNATIONAL`
         : format === 'ODI'
-          ? 'IND v ENG · ONE DAY INTERNATIONAL'
-          : 'IND v ENG · TEST MATCH';
+          ? `${this.battingCode} v ${this.bowlingCode} · ONE DAY INTERNATIONAL`
+          : `${this.battingCode} v ${this.bowlingCode} · TEST MATCH`;
     this.fixtureEl.textContent = label;
   }
 

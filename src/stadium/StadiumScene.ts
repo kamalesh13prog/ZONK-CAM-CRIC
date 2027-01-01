@@ -23,6 +23,7 @@ export interface StadiumSceneHandle {
   setTimeOfDay(preset: TimeOfDayPreset, immediate?: boolean): void;
   getKitFormat(): MatchFormat;
   setKitFormat(format: MatchFormat): void;
+  setMatchTeams(battingTeamId: string, bowlingTeamId: string): void;
   getSquadGender(): PlayerGender;
   setSquadGender(gender: PlayerGender): void;
   triggerAnimationState(state: CricketAnimationState): void;
@@ -181,6 +182,10 @@ export function buildStadiumScene(
     setKitFormat(format: MatchFormat): void {
       players.setKitFormat(format);
       gameplay.setFormat(format);
+    },
+    setMatchTeams(battingTeamId: string, bowlingTeamId: string): void {
+      players.setMatchTeams(battingTeamId, bowlingTeamId);
+      gameplay.setTeams(battingTeamId, bowlingTeamId);
     },
     getSquadGender(): PlayerGender {
       return players.getSquadGender();

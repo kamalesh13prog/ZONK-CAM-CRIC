@@ -253,6 +253,22 @@ export class CricketEngine {
     this.events.emit('kitFormatChanged', format);
   }
 
+  applyMatchTeams(
+    battingTeamId: string,
+    bowlingTeamId: string,
+    format: MatchFormat,
+    bowlingStyle?: BowlingStyle,
+  ): void {
+    this.kitFormat = format;
+    this.stadium.setKitFormat(format);
+    this.stadium.setMatchTeams(battingTeamId, bowlingTeamId);
+    if (bowlingStyle) {
+      this.stadium.gameplay.setBowlingStyle(bowlingStyle);
+    }
+    this.ballScene?.setKitFormat(format);
+    this.events.emit('kitFormatChanged', format);
+  }
+
   isSkeletonOverlayVisible(): boolean {
     return this.skeletonOverlay;
   }

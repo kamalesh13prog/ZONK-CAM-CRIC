@@ -5,6 +5,8 @@ import { AssetStudioModal } from './ui/AssetStudioModal';
 import { BroadcastChrome } from './ui/BroadcastChrome';
 import { MatchHud } from './ui/MatchHud';
 import { StadiumHud } from './ui/StadiumHud';
+import { TeamSelectionModal } from './ui/TeamSelectionModal';
+import { squadManager } from './teams/SquadManager';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -16,6 +18,7 @@ async function bootstrap(): Promise<void> {
 
   const engine = new CricketEngine(canvas);
   const assetStudio = new AssetStudioModal(hudRoot);
+  let teamsModal!: TeamSelectionModal;
   const matchHud = new MatchHud(hudRoot, {
     onBowl: () => engine.bowlNextBall(),
     onShot: (shot) => engine.playShot(shot),
@@ -95,6 +98,9 @@ async function bootstrap(): Promise<void> {
     onToggleAssetStudio: () => {
       assetStudio.toggle();
     },
+    onToggleTeams: () => {
+      teamsModal.toggle();
+    },
     onToggleFullscreen: () => {
       if (!document.fullscreenElement) {
         void document.documentElement.requestFullscreen().catch(() => {});
@@ -109,6 +115,17 @@ async function bootstrap(): Promise<void> {
     onTogglePaceSpin: () => {
       const next = engine.toggleBowlingStyle();
       matchHud.updateBowlingStyle(next);
+    },
+  });
+
+  teamsModal = new TeamSelectionModal(hudRoot, {
+    onApplyMatch: (batId, bowlId, format) => {
+      const style = squadManager.getActiveBowlerDeliveryStyle(bowlId);
+      engine.applyMatchTeams(batId, bowlId, format, style);
+      chrome.setFixtureTeams(batId, bowlId, format);
+      matchHud.updateBowlingStyle(style);
+      matchHud.setVisible(true);
+      engine.startMatch();
     },
   });
 
@@ -163,12 +180,17 @@ async function bootstrap(): Promise<void> {
 
   try {
     const caps = await engine.initialize();
+    const batId = squadManager.getBattingTeamId();
+    const bowlId = squadManager.getBowlingTeamId();
+    const savedFmt = squadManager.getFormat();
+    const bowlStyle = squadManager.getActiveBowlerDeliveryStyle(bowlId);
+    engine.applyMatchTeams(batId, bowlId, savedFmt, bowlStyle);
     hud.updateCapabilities(caps);
     hud.setActiveQuality(engine.getQuality());
     hud.setActiveTimeOfDay(engine.getTimeOfDay());
     hud.setActiveCameraView(engine.getCameraView());
     hud.setActiveKitFormat(engine.getKitFormat());
-    chrome.setKitFormat(engine.getKitFormat());
+    chrome.setFixtureTeams(batId, bowlId, savedFmt);
     chrome.updateScoreSummary(engine.getScoreSnapshot().bestRuns);
     hud.setPostFxEnabled(engine.isPostFxEnabled());
   } catch (error) {
@@ -182,14 +204,18 @@ async function bootstrap(): Promise<void> {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) {
       return;
     }
-    if (event.key.toLowerCase() === 'g') {
+    const k = event.key.toLowerCase();
+    if (k === 'g') {
       assetStudio.toggle();
+    } else if (k === 't') {
+      teamsModal.toggle();
     }
   };
   window.addEventListener('keydown', onStudioHotkey);
 
   window.addEventListener('beforeunload', () => {
     window.removeEventListener('keydown', onStudioHotkey);
+    teamsModal.dispose();
     matchHud.dispose();
     assetStudio.dispose();
     chrome.dispose();

@@ -169,6 +169,12 @@ export class GameplayController {
     this.emitUi();
   }
 
+  setTeams(battingTeamCode: string, bowlingTeamCode: string): void {
+    this.match.setTeams(battingTeamCode, bowlingTeamCode);
+    this.hooks.onScoreChanged(this.match.getSnapshot());
+    this.emitUi();
+  }
+
   setBowlingStyle(style: BowlingStyle): void {
     this.bowlingStyle = style;
     this.emitUi();
