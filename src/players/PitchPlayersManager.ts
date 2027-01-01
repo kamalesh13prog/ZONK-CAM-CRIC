@@ -13,6 +13,10 @@ import type { CricketAnimationState, PlayerSlotId } from '@/assets/types';
 import { PlayerAnimationController } from '@/animations/PlayerAnimationController';
 import { createCricketBatMesh, type CricketBatHandle } from '@/gameplay/createCricketBat';
 import {
+  DEFAULT_BAT_HALF_EXTENTS,
+  type BatTransformSample,
+} from '@/physics/BatBallCollider';
+import {
   attachFullCricketEquipment,
   type AttachedEquipmentHandle,
 } from './createCricketEquipment';
@@ -45,6 +49,7 @@ export interface PitchPlayersHandle {
   setRunnerSpeed(speedMetersPerSec: number): void;
   triggerCelebration(): void;
   setSkeletonVisible(visible: boolean): void;
+  getStrikerBatWorldState(): BatTransformSample | null;
   setTimeOfDay(preset: TimeOfDayPreset): void;
   update(elapsedSeconds: number, dt: number): void;
   dispose(): void;
@@ -673,6 +678,27 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       for (const entry of activeEntries.values()) {
         if (entry.skeletonHelper) entry.skeletonHelper.visible = visible;
       }
+    },
+    getStrikerBatWorldState(): BatTransformSample | null {
+      const striker = activeEntries.get('striker');
+      if (!striker) return null;
+      const batObj = striker.equippedBatObj ?? striker.defaultBat?.group ?? null;
+      if (!batObj) return null;
+      batObj.updateWorldMatrix(true, false);
+      const center = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      batObj.matrixWorld.decompose(center, quat, scale);
+      // Offset from grip origin down toward sweet spot of willow blade
+      const bladeOffset = new THREE.Vector3(0, -0.34, 0).applyQuaternion(quat);
+      center.add(bladeOffset);
+      const faceNormal = new THREE.Vector3(0, 0, -1).applyQuaternion(quat).normalize();
+      return {
+        center,
+        quaternion: quat,
+        halfExtents: DEFAULT_BAT_HALF_EXTENTS.clone(),
+        faceNormal,
+      };
     },
     setTimeOfDay(preset: TimeOfDayPreset): void {
       if (preset === 'night') {

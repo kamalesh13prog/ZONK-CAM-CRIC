@@ -399,6 +399,10 @@ export class CricketEngine {
     this.stadium.gameplay.stopHighlightReplay();
   }
 
+  toggleBattingDebug(): boolean {
+    return this.stadium.gameplay.toggleBattingDebug();
+  }
+
   isPostFxEnabled(): boolean {
     return this.postFxEnabled;
   }

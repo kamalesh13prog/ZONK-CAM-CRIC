@@ -21,6 +21,12 @@ import {
   type MatchScoreSnapshot,
 } from '@/gameplay/MatchEngine';
 import {
+  DEFAULT_BAT_HALF_EXTENTS,
+  testSweptBatBallContact,
+  type BatTransformSample,
+} from '@/physics/BatBallCollider';
+import { BattingDebugOverlay } from '@/physics/BattingDebugOverlay';
+import {
   BALL_RADIUS,
   BOWLER_RELEASE_Z,
   CricketBallPhysics,
@@ -70,6 +76,7 @@ export interface GameplayHooks {
   resetBowlerPosition: () => void;
   triggerFielderReaction: () => void;
   triggerKeeperCatch: () => void;
+  getStrikerBatWorldState?: () => BatTransformSample | null;
   triggerStumpsShatter: () => void;
   resetStumps: () => void;
   triggerCrowdReaction: (reaction: CrowdReaction) => void;
@@ -82,13 +89,14 @@ const TRAIL_MAX_POINTS = 34;
 
 const SHOT_TO_ANIM: Record<BattingShotType, CricketAnimationState> = {
   defensive: 'front_foot_defence',
+  leave: 'batting_stance',
   straight_drive: 'straight_drive',
   cover_drive: 'cover_drive',
   on_drive: 'straight_drive',
   pull_shot: 'pull_shot',
   hook_shot: 'pull_shot',
   cut_shot: 'cut_shot',
-  late_cut: 'cut_shot',
+  square_cut: 'cut_shot',
   sweep: 'pull_shot',
   reverse_sweep: 'cut_shot',
   lofted_drive: 'straight_drive',
@@ -111,6 +119,21 @@ export class GameplayController {
   readonly bowlingAi = new BowlingAI();
   readonly commentary = new CommentaryEngine();
   readonly replay = new ReplaySystem();
+  readonly debugOverlay = new BattingDebugOverlay();
+
+  private readonly prevBallPos = new THREE.Vector3(0, 1.9, BOWLER_RELEASE_Z);
+  private prevBatSample: BatTransformSample = {
+    center: new THREE.Vector3(-0.08, 0.9, 8.2),
+    quaternion: new THREE.Quaternion(),
+    halfExtents: DEFAULT_BAT_HALF_EXTENTS.clone(),
+    faceNormal: new THREE.Vector3(0, 0, -1),
+  };
+  private currBatSample: BatTransformSample = {
+    center: new THREE.Vector3(-0.08, 0.9, 8.2),
+    quaternion: new THREE.Quaternion(),
+    halfExtents: DEFAULT_BAT_HALF_EXTENTS.clone(),
+    faceNormal: new THREE.Vector3(0, 0, -1),
+  };
 
   private difficulty: DifficultyLevel = 'NORMAL';
   private controlMode: GameControlMode = 'human_bat_ai_bowl';
@@ -200,6 +223,15 @@ export class GameplayController {
     this.impactFlash = new THREE.Mesh(flashGeo, this.impactFlashMat);
     this.impactFlash.name = 'bat_ball_impact_flash';
     this.group.add(this.impactFlash);
+    this.group.add(this.debugOverlay.group);
+  }
+
+  toggleBattingDebug(): boolean {
+    return this.debugOverlay.toggle();
+  }
+
+  isBattingDebugEnabled(): boolean {
+    return this.debugOverlay.isEnabled();
   }
 
   setFormat(format: MatchFormat): void {
@@ -401,6 +433,7 @@ export class GameplayController {
 
     this.hooks.resetStumps();
     this.clearTrail();
+    this.debugOverlay.clearContact();
     this.shotAttemptedThisBall = false;
     this.ballHitToBoundary = false;
     this.lastStrikeWasEdge = false;
@@ -490,28 +523,59 @@ export class GameplayController {
     this.shotAttemptedThisBall = true;
     const onPitch = squadManager.getActiveOnPitchInfo();
     const batterProfile = buildPlayerSkillProfile(onPitch.striker);
-    const strike = this.physics.evaluateBatStrike(shot, {
-      power: batterProfile.power,
-      timing: batterProfile.timing,
-      defense: batterProfile.defense,
-    });
-    if (!strike || strike.grade === 'MISS') {
+    const liveBat = this.hooks.getStrikerBatWorldState?.() ?? this.currBatSample;
+    const contact = testSweptBatBallContact(
+      shot,
+      this.prevBallPos,
+      this.physics.position,
+      this.physics.velocity,
+      BALL_RADIUS,
+      this.prevBatSample,
+      liveBat,
+      {
+        power: batterProfile.power,
+        timing: batterProfile.timing,
+        technique: batterProfile.technique,
+        defense: batterProfile.defense,
+      },
+    );
+    this.debugOverlay.showContact(contact);
+
+    if (!contact.hit) {
       this.lastTimingGrade = 'MISS';
-      this.lastCallout = 'SWING & MISS!';
+      this.lastCallout =
+        contact.grade === 'VERY_EARLY'
+          ? 'VERY EARLY · MISS!'
+          : contact.grade === 'VERY_LATE'
+            ? 'VERY LATE · MISS!'
+            : 'SWING & MISS!';
       this.lastCalloutKind = 'neutral';
       this.emitUi();
       return;
     }
 
-    this.lastStrikeWasEdge = strike.isEdge;
-    this.lastStrikeWasLofted = strike.isLofted;
-    this.maxHitHeightY = this.physics.position.y;
-    this.lastTimingGrade = strike.grade;
-    this.sfx.playBatHit(strike.powerScalar);
+    // Apply physical post-contact ball velocity computed from swept OBB collision!
+    this.physics.velocity.copy(contact.exitVelocity);
+    this.physics.wasHitByBat = true;
+    this.physics.hasBouncedSinceHit = false;
+    this.physics.spinSpeedRad = contact.isEdge ? 26 : 18;
+    this.physics.spinAxis.set(-contact.exitVelocity.z, 0, contact.exitVelocity.x).normalize();
+
+    this.lastStrikeWasEdge = contact.isEdge;
+    this.lastStrikeWasLofted = contact.isLofted;
+    this.maxHitHeightY = contact.contactPoint.y;
+    const mappedGrade: TimingGrade =
+      contact.grade === 'VERY_EARLY'
+        ? 'EARLY'
+        : contact.grade === 'VERY_LATE'
+          ? 'LATE'
+          : contact.grade;
+    this.lastTimingGrade = mappedGrade;
+    this.sfx.playBatHit(contact.powerScalar);
     this.bounceRingMat.opacity = 0;
 
-    // Visual impact flash at contact point
-    this.impactFlash.position.copy(this.physics.position);
+    // Visual impact flash at real swept contact point
+    this.impactFlash.position.copy(contact.contactPoint);
     this.impactFlashTimer = 0.22;
     this.impactFlashMat.opacity = 0.9;
 
@@ -521,15 +585,17 @@ export class GameplayController {
     this.hooks.triggerFielderReaction();
 
     const powerText =
-      strike.contactKind === 'THIN_EDGE' || strike.contactKind === 'THICK_EDGE'
-        ? `${strike.contactKind.replace('_', ' ')}!`
-        : strike.grade === 'PERFECT'
-          ? `PERFECT · ${strike.exitSpeedKmh} KM/H`
-          : `${strike.grade} · ${strike.exitSpeedKmh} KM/H`;
-    this.lastCallout = shot === 'defensive' ? 'SOLID DEFENCE' : powerText;
-    this.lastCalloutKind = strike.isEdge ? 'extra' : strike.grade === 'PERFECT' ? 'good' : 'neutral';
+      contact.contactKind === 'THIN_EDGE' || contact.contactKind === 'THICK_EDGE'
+        ? `${contact.contactKind.replace('_', ' ')}!`
+        : contact.contactKind === 'SWEET_SPOT'
+          ? `SWEET SPOT · ${contact.exitSpeedKmh} KM/H`
+          : contact.contactKind === 'TOE_SPLICE'
+            ? `MISTIMED · ${contact.exitSpeedKmh} KM/H`
+            : `${contact.grade} · ${contact.exitSpeedKmh} KM/H`;
+    this.lastCallout = shot === 'defensive' && !contact.isEdge ? 'SOLID DEFENCE' : powerText;
+    this.lastCalloutKind = contact.isEdge ? 'extra' : contact.grade === 'PERFECT' ? 'good' : 'neutral';
 
-    if (strike.grade === 'PERFECT' && shot !== 'defensive') {
+    if (contact.grade === 'PERFECT' && shot !== 'defensive') {
       this.hooks.triggerCrowdReaction('cheer');
       this.hooks.onAutoCameraEvent?.('hit_track');
     }
@@ -668,8 +734,23 @@ export class GameplayController {
       return;
     }
 
+    // Sample real 3D bat world transform every frame for swept OBB collision + debug overlay
+    const liveBat = this.hooks.getStrikerBatWorldState?.();
+    if (liveBat) {
+      this.prevBatSample.center.copy(this.currBatSample.center);
+      this.prevBatSample.quaternion.copy(this.currBatSample.quaternion);
+      this.prevBatSample.halfExtents.copy(this.currBatSample.halfExtents);
+      this.prevBatSample.faceNormal.copy(this.currBatSample.faceNormal);
+      this.currBatSample.center.copy(liveBat.center);
+      this.currBatSample.quaternion.copy(liveBat.quaternion);
+      this.currBatSample.halfExtents.copy(liveBat.halfExtents);
+      this.currBatSample.faceNormal.copy(liveBat.faceNormal);
+      this.debugOverlay.updateBat(this.currBatSample);
+    }
+
     if (this.phase === 'ball_in_flight' || this.phase === 'ball_hit') {
       this.phaseTimer += dt;
+      this.prevBallPos.copy(this.physics.position);
       const events = this.physics.step(dt);
       this.replay.sampleBallPosition(this.physics.position.x, this.physics.position.y, this.physics.position.z, dt);
       if (this.physics.position.y > this.maxHitHeightY) {
@@ -830,6 +911,7 @@ export class GameplayController {
   }
 
   dispose(): void {
+    this.debugOverlay.dispose();
     this.sfx.dispose();
     this.ballHandle.dispose();
     this.trailLine.geometry.dispose();

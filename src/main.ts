@@ -509,6 +509,9 @@ async function bootstrap(): Promise<void> {
       scorecardModal.toggle();
     } else if (k === 'h') {
       scorecardModal.open('highlights');
+    } else if (event.key === 'F3') {
+      event.preventDefault();
+      engine.toggleBattingDebug();
     }
   };
   window.addEventListener('keydown', onStudioHotkey);

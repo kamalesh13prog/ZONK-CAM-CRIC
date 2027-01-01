@@ -295,13 +295,14 @@ export const SPIN_DELIVERIES: DeliveryTypeId[] = [
 
 export type BattingShotType =
   | 'defensive'
+  | 'leave'
   | 'straight_drive'
   | 'cover_drive'
   | 'on_drive'
   | 'pull_shot'
   | 'hook_shot'
   | 'cut_shot'
-  | 'late_cut'
+  | 'square_cut'
   | 'sweep'
   | 'reverse_sweep'
   | 'lofted_drive';
@@ -436,13 +437,16 @@ export class CricketBallPhysics {
     isLofted: boolean;
   } | null {
     if (this.wasHitByBat || this.isDead || !this.activeDelivery) return null;
+    if (shot === 'leave') {
+      return { grade: 'MISS', contactKind: 'MISS', exitSpeedKmh: 0, powerScalar: 0, isEdge: false, isLofted: false };
+    }
 
     const pwrMul = THREE.MathUtils.lerp(0.84, 1.18, ((batterAttrs?.power ?? 76) - 45) / 55);
     const timBonus = THREE.MathUtils.lerp(-0.08, 0.14, ((batterAttrs?.timing ?? 76) - 50) / 50);
 
     // Distance along pitch to ideal impact plane (spatial contact zone)
     const idealImpactZ =
-      shot === 'pull_shot' || shot === 'hook_shot' || shot === 'cut_shot' || shot === 'late_cut'
+      shot === 'pull_shot' || shot === 'hook_shot' || shot === 'cut_shot' || shot === 'square_cut'
         ? 8.15
         : shot === 'sweep' || shot === 'reverse_sweep'
           ? 7.95
@@ -527,38 +531,38 @@ export class CricketBallPhysics {
       };
     }
 
-    const baseSpeedByShot: Record<Exclude<BattingShotType, 'defensive'>, number> = {
+    const baseSpeedByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave'>, number> = {
       straight_drive: 32.0,
       cover_drive: 31.2,
       on_drive: 30.8,
       pull_shot: 34.2,
       hook_shot: 33.4,
       cut_shot: 29.4,
-      late_cut: 24.5,
+      square_cut: 29.8,
       sweep: 28.0,
       reverse_sweep: 27.2,
       lofted_drive: 35.8,
     };
-    const loftByShot: Record<Exclude<BattingShotType, 'defensive'>, [number, number]> = {
+    const loftByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave'>, [number, number]> = {
       straight_drive: [4.8, 13.8],
       cover_drive: [3.4, 10.6],
       on_drive: [3.6, 10.8],
       pull_shot: [8.0, 16.0],
       hook_shot: [9.5, 17.0],
       cut_shot: [2.8, 7.8],
-      late_cut: [2.2, 5.8],
+      square_cut: [2.4, 6.2],
       sweep: [2.8, 9.5],
       reverse_sweep: [3.5, 10.2],
       lofted_drive: [11.2, 18.0],
     };
-    const azimuthByShot: Record<Exclude<BattingShotType, 'defensive'>, [number, number]> = {
+    const azimuthByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave'>, [number, number]> = {
       straight_drive: [-0.22, 0.22],
       cover_drive: [0.46, 0.92],
       on_drive: [-0.72, -0.25],
       pull_shot: [-1.18, -0.58],
       hook_shot: [-1.62, -1.05],
       cut_shot: [1.08, 1.56],
-      late_cut: [1.65, 2.25],
+      square_cut: [1.42, 1.85],
       sweep: [-1.45, -0.82],
       reverse_sweep: [0.95, 1.52],
       lofted_drive: [-0.36, 0.36],

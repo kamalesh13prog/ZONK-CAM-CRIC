@@ -60,7 +60,7 @@ export function chooseAiBattingShot(
     }
   } else if (isShort) {
     if (bx > 0.28) {
-      shot = Math.random() < 0.35 ? 'late_cut' : 'cut_shot';
+      shot = Math.random() < 0.35 ? 'square_cut' : 'cut_shot';
       reason = 'Cutting width outside off';
     } else if (isFast && delivery.preset.id === 'bouncer' && aggr > 0.62) {
       shot = Math.random() < 0.45 ? 'hook_shot' : 'pull_shot';
@@ -92,7 +92,7 @@ export function chooseAiBattingShot(
         shot = 'defensive';
         reason = 'Solid forward defence to good length';
       } else if (bx > 0.25) {
-        shot = Math.random() < 0.3 ? 'late_cut' : 'cover_drive';
+        shot = Math.random() < 0.3 ? 'square_cut' : 'cover_drive';
         reason = 'Driving through the covers';
       } else if (bx < -0.15) {
         shot = 'on_drive';

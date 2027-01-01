@@ -105,6 +105,7 @@ export function buildStadiumScene(
     resetBowlerPosition: () => players.resetBowlerPosition(),
     triggerFielderReaction: () => players.triggerFielderReaction(),
     triggerKeeperCatch: () => players.triggerKeeperCatch(),
+    getStrikerBatWorldState: () => players.getStrikerBatWorldState(),
     triggerStumpsShatter: () => field.triggerStumpsShatter(),
     resetStumps: () => field.resetStumps(),
     triggerCrowdReaction: (reaction) => {
