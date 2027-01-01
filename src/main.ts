@@ -6,7 +6,19 @@ import { BroadcastChrome } from './ui/BroadcastChrome';
 import { MatchHud } from './ui/MatchHud';
 import { StadiumHud } from './ui/StadiumHud';
 import { TeamSelectionModal } from './ui/TeamSelectionModal';
+import { TournamentModal } from './ui/TournamentModal';
+import { getTeamMeta } from './database/playersDatabase';
+import type { TeamId } from './database/types';
 import { squadManager } from './teams/SquadManager';
+import {
+  ballsToOversDecimal,
+  tournamentEngine,
+} from './tournament/TournamentEngine';
+import type {
+  FixtureResult,
+  InningsScoreSummary,
+  PlayerMatchStatLine,
+} from './tournament/types';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -19,6 +31,47 @@ async function bootstrap(): Promise<void> {
   const engine = new CricketEngine(canvas);
   const assetStudio = new AssetStudioModal(hudRoot);
   let teamsModal!: TeamSelectionModal;
+  let tournamentModal!: TournamentModal;
+
+  // Live tournament match tracking (captures strictly real played innings & ball events)
+  interface ActiveTournamentMatch {
+    fixtureId: string;
+    teamA: TeamId;
+    teamB: TeamId;
+    batFirst: TeamId;
+    bowlFirst: TeamId;
+    firstInnings: InningsScoreSummary | null;
+    lastProcessedKey: string;
+    playerStats: Map<string, PlayerMatchStatLine>;
+  }
+  let activeTrnMatch: ActiveTournamentMatch | null = null;
+
+  const ensureStatLine = (
+    map: Map<string, PlayerMatchStatLine>,
+    playerId: string,
+    playerName: string,
+    teamId: TeamId,
+  ): PlayerMatchStatLine => {
+    let line = map.get(playerId);
+    if (!line) {
+      line = {
+        playerId,
+        playerName,
+        teamId,
+        runs: 0,
+        ballsFaced: 0,
+        fours: 0,
+        sixes: 0,
+        dismissed: false,
+        wickets: 0,
+        runsConceded: 0,
+        ballsBowled: 0,
+        catches: 0,
+      };
+      map.set(playerId, line);
+    }
+    return line;
+  };
   const matchHud = new MatchHud(hudRoot, {
     onBowl: () => engine.bowlNextBall(),
     onShot: (shot) => engine.playShot(shot),
@@ -101,6 +154,9 @@ async function bootstrap(): Promise<void> {
     onToggleTeams: () => {
       teamsModal.toggle();
     },
+    onToggleTournament: () => {
+      tournamentModal.toggle();
+    },
     onToggleFullscreen: () => {
       if (!document.fullscreenElement) {
         void document.documentElement.requestFullscreen().catch(() => {});
@@ -120,12 +176,45 @@ async function bootstrap(): Promise<void> {
 
   teamsModal = new TeamSelectionModal(hudRoot, {
     onApplyMatch: (batId, bowlId, format) => {
+      activeTrnMatch = null;
       const style = squadManager.getActiveBowlerDeliveryStyle(bowlId);
       engine.applyMatchTeams(batId, bowlId, format, style);
       chrome.setFixtureTeams(batId, bowlId, format);
+      chrome.hideReadyCard();
       matchHud.updateBowlingStyle(style);
       matchHud.setVisible(true);
       engine.startMatch();
+    },
+  });
+
+  tournamentModal = new TournamentModal(hudRoot, {
+    onLaunchLiveMatch: (fixture, batFirst, bowlFirst) => {
+      squadManager.setFormat(fixture.format);
+      squadManager.setBattingTeam(batFirst);
+      squadManager.setBowlingTeam(bowlFirst);
+      const style = squadManager.getActiveBowlerDeliveryStyle(bowlFirst);
+      activeTrnMatch = {
+        fixtureId: fixture.id,
+        teamA: fixture.teamA!,
+        teamB: fixture.teamB!,
+        batFirst,
+        bowlFirst,
+        firstInnings: null,
+        lastProcessedKey: '',
+        playerStats: new Map(),
+      };
+      engine.applyMatchTeams(batFirst, bowlFirst, fixture.format, style);
+      chrome.setFixtureTeams(batFirst, bowlFirst, fixture.format);
+      chrome.hideReadyCard();
+      matchHud.updateBowlingStyle(style);
+      matchHud.setVisible(true);
+      engine.startMatch();
+    },
+    onCelebrateChampion: () => {
+      engine.triggerCrowdReaction('celebration');
+    },
+    onOpenTeamsModal: () => {
+      teamsModal.open();
     },
   });
 
@@ -172,6 +261,116 @@ async function bootstrap(): Promise<void> {
       snap.bestRuns,
       `${snap.battingTeam} ${snap.runs}/${snap.wickets} (${snap.oversText})`,
     );
+
+    if (!activeTrnMatch) return;
+    const totalBalls = snap.oversCompleted * 6 + snap.ballsInOver;
+    const evtKey = `${snap.innings}:${snap.runs}:${snap.wickets}:${totalBalls}:${snap.currentOverBadges.length}`;
+    if (snap.lastEvent && evtKey !== activeTrnMatch.lastProcessedKey) {
+      activeTrnMatch.lastProcessedKey = evtKey;
+      const batTeamId = snap.innings === 1 ? activeTrnMatch.batFirst : activeTrnMatch.bowlFirst;
+      const bowlTeamId = snap.innings === 1 ? activeTrnMatch.bowlFirst : activeTrnMatch.batFirst;
+      const batXI = squadManager.getPlayingXI(batTeamId);
+      const bowlXI = squadManager.getPlayingXI(bowlTeamId);
+      const batter = batXI[Math.min(snap.wickets, Math.max(0, batXI.length - 1))];
+      const bowlerIdx = Math.max(0, bowlXI.length - 1 - (snap.oversCompleted % Math.min(5, bowlXI.length)));
+      const bowler = bowlXI[bowlerIdx];
+      if (batter && bowler) {
+        const bl = ensureStatLine(activeTrnMatch.playerStats, batter.id, batter.fullName, batTeamId);
+        const bw = ensureStatLine(activeTrnMatch.playerStats, bowler.id, bowler.fullName, bowlTeamId);
+        const ev = snap.lastEvent;
+        if (ev.kind === 'wide') {
+          bw.runsConceded += 1;
+        } else if (ev.kind === 'no_ball') {
+          bw.runsConceded += ev.runs;
+          const offBat = Math.max(0, ev.runs - 1);
+          bl.runs += offBat;
+          bl.ballsFaced += 1;
+          if (offBat === 4) bl.fours += 1;
+          if (offBat === 6) bl.sixes += 1;
+        } else {
+          bl.ballsFaced += 1;
+          bw.ballsBowled += 1;
+          bw.runsConceded += ev.runs;
+          if (ev.kind === 'wicket') {
+            bl.dismissed = true;
+            bw.wickets += 1;
+          } else {
+            bl.runs += ev.runs;
+            if (ev.kind === 'four') bl.fours += 1;
+            if (ev.kind === 'six') bl.sixes += 1;
+          }
+        }
+      }
+    }
+
+    const toSummary = (teamId: TeamId): InningsScoreSummary => ({
+      teamId,
+      runs: snap.runs,
+      wickets: snap.wickets,
+      balls: totalBalls,
+      oversText: snap.oversText,
+      nrrOvers: snap.wickets >= 10 ? snap.maxOvers : ballsToOversDecimal(totalBalls),
+    });
+
+    if (snap.innings === 1 && snap.status === 'innings_break') {
+      activeTrnMatch.firstInnings = toSummary(activeTrnMatch.batFirst);
+    } else if (snap.innings === 2 && snap.status === 'finished') {
+      const inn1 = activeTrnMatch.firstInnings ?? {
+        teamId: activeTrnMatch.batFirst,
+        runs: Math.max(0, (snap.targetRuns ?? 1) - 1),
+        wickets: 10,
+        balls: snap.maxOvers * 6,
+        oversText: `${snap.maxOvers}.0`,
+        nrrOvers: snap.maxOvers,
+      };
+      const inn2 = toSummary(activeTrnMatch.bowlFirst);
+      const teamAScore = activeTrnMatch.teamA === inn1.teamId ? inn1 : inn2;
+      const teamBScore = activeTrnMatch.teamB === inn1.teamId ? inn1 : inn2;
+
+      let winnerId: TeamId | null = null;
+      let outcome: FixtureResult['outcome'] = 'tie';
+      let summaryText = 'MATCH TIED!';
+      if (teamAScore.runs > teamBScore.runs) {
+        winnerId = activeTrnMatch.teamA;
+        outcome = 'win';
+        summaryText =
+          activeTrnMatch.teamA === inn1.teamId
+            ? `${getTeamMeta(activeTrnMatch.teamA).shortCode} won by ${teamAScore.runs - teamBScore.runs} runs`
+            : `${getTeamMeta(activeTrnMatch.teamA).shortCode} won by ${Math.max(1, 10 - teamAScore.wickets)} wickets`;
+      } else if (teamBScore.runs > teamAScore.runs) {
+        winnerId = activeTrnMatch.teamB;
+        outcome = 'win';
+        summaryText =
+          activeTrnMatch.teamB === inn1.teamId
+            ? `${getTeamMeta(activeTrnMatch.teamB).shortCode} won by ${teamBScore.runs - teamAScore.runs} runs`
+            : `${getTeamMeta(activeTrnMatch.teamB).shortCode} won by ${Math.max(1, 10 - teamBScore.wickets)} wickets`;
+      }
+
+      const playerStats = Array.from(activeTrnMatch.playerStats.values());
+      const potm = [...playerStats].sort(
+        (a, b) =>
+          b.runs + b.sixes * 4 + b.wickets * 24 + b.catches * 8 -
+          (a.runs + a.sixes * 4 + a.wickets * 24 + a.catches * 8),
+      )[0];
+
+      const finishedFixtureId = activeTrnMatch.fixtureId;
+      tournamentEngine.recordFixtureResult(finishedFixtureId, {
+        teamAScore,
+        teamBScore,
+        winnerId,
+        outcome,
+        summaryText,
+        playerOfTheMatchId: potm?.playerId ?? null,
+        playerOfTheMatchName: potm?.playerName ?? 'TBD',
+        playerStats,
+        source: 'played',
+      });
+      activeTrnMatch = null;
+      if (tournamentEngine.getState()?.stage === 'completed') {
+        engine.triggerCrowdReaction('celebration');
+      }
+      tournamentModal.openFixtureResult(finishedFixtureId);
+    }
   });
 
   engine.events.on('gameplayUiChanged', (state) => {
@@ -209,12 +408,15 @@ async function bootstrap(): Promise<void> {
       assetStudio.toggle();
     } else if (k === 't') {
       teamsModal.toggle();
+    } else if (k === 'l') {
+      tournamentModal.toggle();
     }
   };
   window.addEventListener('keydown', onStudioHotkey);
 
   window.addEventListener('beforeunload', () => {
     window.removeEventListener('keydown', onStudioHotkey);
+    tournamentModal.dispose();
     teamsModal.dispose();
     matchHud.dispose();
     assetStudio.dispose();

@@ -7,6 +7,7 @@ export interface TeamSquadConfig {
   teamId: TeamId;
   playingXiIds: string[];
   captainId: string | null;
+  viceCaptainId: string | null;
   wicketkeeperId: string | null;
   activeBowlerId: string | null;
   /** Optional custom GLB asset ID overrides per player ID (connected to assetRegistry) */
@@ -45,6 +46,7 @@ function buildDefaultSquad(teamId: TeamId): TeamSquadConfig {
     teamId,
     playingXiIds: xi.map((p) => p.id),
     captainId: xi[0]?.id ?? null,
+    viceCaptainId: xi[1]?.id ?? xi[0]?.id ?? null,
     wicketkeeperId: wk?.id ?? xi[0]?.id ?? null,
     activeBowlerId: bowler?.id ?? null,
     playerModelOverrides: {},
@@ -124,6 +126,9 @@ export class SquadManager {
   ensureSquad(teamId: TeamId): TeamSquadConfig {
     if (!this.state.squads[teamId]) {
       this.state.squads[teamId] = buildDefaultSquad(teamId);
+    } else if (!this.state.squads[teamId].viceCaptainId) {
+      const s = this.state.squads[teamId];
+      s.viceCaptainId = s.playingXiIds.find((id) => id !== s.captainId) ?? s.playingXiIds[0] ?? null;
     }
     return this.state.squads[teamId];
   }
@@ -181,6 +186,7 @@ export class SquadManager {
     }
     squad.playingXiIds[outIdx] = inPlayerId;
     if (squad.captainId === outPlayerId) squad.captainId = inPlayerId;
+    if (squad.viceCaptainId === outPlayerId) squad.viceCaptainId = inPlayerId;
     if (squad.wicketkeeperId === outPlayerId) squad.wicketkeeperId = inPlayerId;
     if (squad.activeBowlerId === outPlayerId) squad.activeBowlerId = inPlayerId;
     this.emit();
@@ -191,6 +197,14 @@ export class SquadManager {
     const squad = this.ensureSquad(teamId);
     if (!squad.playingXiIds.includes(playerId)) return false;
     squad.captainId = playerId;
+    this.emit();
+    return true;
+  }
+
+  setViceCaptain(teamId: TeamId, playerId: string): boolean {
+    const squad = this.ensureSquad(teamId);
+    if (!squad.playingXiIds.includes(playerId)) return false;
+    squad.viceCaptainId = playerId;
     this.emit();
     return true;
   }
@@ -207,6 +221,24 @@ export class SquadManager {
     const squad = this.ensureSquad(teamId);
     if (!squad.playingXiIds.includes(playerId)) return false;
     squad.activeBowlerId = playerId;
+    this.emit();
+    return true;
+  }
+
+  /** Reorders Playing XI batting order cleanly (prevents duplicates & preserves C/WK). */
+  movePlayerInOrder(teamId: TeamId, fromIdx: number, toIdx: number): boolean {
+    const squad = this.ensureSquad(teamId);
+    if (
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= squad.playingXiIds.length ||
+      toIdx >= squad.playingXiIds.length ||
+      fromIdx === toIdx
+    ) {
+      return false;
+    }
+    const [moved] = squad.playingXiIds.splice(fromIdx, 1);
+    squad.playingXiIds.splice(toIdx, 0, moved);
     this.emit();
     return true;
   }

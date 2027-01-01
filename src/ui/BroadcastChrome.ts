@@ -6,6 +6,7 @@ export interface BroadcastChromeHandlers {
   onToggleSettings: () => void;
   onToggleAssetStudio: () => void;
   onToggleTeams?: () => void;
+  onToggleTournament?: () => void;
   onToggleFullscreen: () => void;
   onPlayAction: () => void;
   onTogglePaceSpin?: () => void;
@@ -94,6 +95,7 @@ export class BroadcastChrome {
           <button type="button" class="bc-text-btn" data-el="how-btn">Match Menu</button>
         </div>
         <div class="bc-bottom-right">
+          <button type="button" class="bc-settings-btn" data-el="tournament-btn">Tournament</button>
           <button type="button" class="bc-settings-btn" data-el="teams-btn">Teams &amp; Squads</button>
           <button type="button" class="bc-settings-btn" data-el="studio-btn">Asset Studio</button>
           <button type="button" class="bc-icon-btn" data-el="sound-btn" title="Toggle Sound (U)" aria-label="Toggle Sound">🔇</button>
@@ -121,6 +123,7 @@ export class BroadcastChrome {
     const howBtn = this.wrapper.querySelector('[data-el="how-btn"]') as HTMLButtonElement;
     const paceSpinBtn = this.wrapper.querySelector('[data-el="pace-spin-btn"]') as HTMLButtonElement;
     const teamsBtn = this.wrapper.querySelector('[data-el="teams-btn"]') as HTMLButtonElement;
+    const tournamentBtn = this.wrapper.querySelector('[data-el="tournament-btn"]') as HTMLButtonElement;
 
     this.resumeBtn.addEventListener('click', this.handleResume);
     this.tabWebcamBtn.addEventListener('click', this.handleSelectWebcam);
@@ -132,6 +135,7 @@ export class BroadcastChrome {
     howBtn.addEventListener('click', this.handleToggleCard);
     paceSpinBtn.addEventListener('click', this.handlePaceSpin);
     teamsBtn.addEventListener('click', this.handleOpenTeams);
+    tournamentBtn.addEventListener('click', this.handleOpenTournament);
     window.addEventListener('keydown', this.handleEscape);
 
     this.root.appendChild(this.wrapper);
@@ -189,6 +193,15 @@ export class BroadcastChrome {
   private readonly handleOpenTeams = (): void => {
     this.handlers.onToggleTeams?.();
   };
+
+  private readonly handleOpenTournament = (): void => {
+    this.handlers.onToggleTournament?.();
+  };
+
+  hideReadyCard(): void {
+    this.cardVisible = false;
+    this.cardEl.hidden = true;
+  }
 
   private readonly handleToggleSettings = (): void => {
     this.settingsOpen = !this.settingsOpen;
