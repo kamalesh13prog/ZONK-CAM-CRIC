@@ -169,8 +169,8 @@ export function createPostProcessingManager(
 
       bloomPass.enabled = postFxEnabled && graphics.enableBloom;
       if (timeOfDay === 'night') {
-        bloomPass.strength = 0.44;
-        bloomPass.threshold = 0.72;
+        bloomPass.strength = 0.22;
+        bloomPass.threshold = 0.90;
         gradePass.uniforms.uContrast.value = 1.09;
         gradePass.uniforms.uSaturation.value = 1.15;
         gradePass.uniforms.uWarmth.value = -0.015;
