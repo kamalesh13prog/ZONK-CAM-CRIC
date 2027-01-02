@@ -63,9 +63,12 @@ export class MatchHud {
             <option value="attacking">Attacking</option>
             <option value="defensive">Defensive</option>
             <option value="powerplay" selected>Powerplay</option>
+            <option value="middle_overs">Middle Overs</option>
             <option value="death">Death</option>
             <option value="spin">Spin</option>
             <option value="pace">Pace</option>
+            <option value="test_attacking">Test Attacking</option>
+            <option value="test_defensive">Test Defensive</option>
           </select>
           <button type="button" class="mh-mini-btn" data-el="sc-btn" title="Scorecard (B)">Card (B)</button>
           <button type="button" class="mh-mini-btn" data-el="rpl-btn" title="Replays (H)">Replay (H)</button>

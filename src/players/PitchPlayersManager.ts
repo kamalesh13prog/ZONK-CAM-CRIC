@@ -32,6 +32,8 @@ import { getTeamKit, getTeamKitPalette } from '@/jerseys/teamKits';
 import { squadManager } from '@/teams/SquadManager';
 import { resolvePhysique, type PhysiqueArchetypeId, type PlayerGender } from './physiques';
 
+export type UmpireSignalKind = 'none' | 'wide' | 'no_ball' | 'four' | 'six' | 'out';
+
 export interface PitchPlayersHandle {
   group: THREE.Group;
   hasActivePlayers(): boolean;
@@ -46,8 +48,11 @@ export interface PitchPlayersHandle {
   triggerBowlerAction(style?: 'pace' | 'spin'): void;
   setBowlerPositionZ(z: number, running?: boolean, speedScale?: number): void;
   resetBowlerPosition(): void;
-  triggerFielderReaction(): void;
+  triggerFielderReaction(ballX?: number, ballZ?: number, isBoundary?: boolean): void;
   triggerKeeperCatch(): void;
+  updateKeeperTrack(ballX: number, isSpin: boolean): void;
+  triggerBatterRunBurst(runs: number): void;
+  triggerUmpireSignal(signal: UmpireSignalKind): void;
   applyFieldFormation(formationId: FieldFormationId): void;
   setRunnerSpeed(speedMetersPerSec: number): void;
   triggerCelebration(): void;
@@ -220,7 +225,10 @@ interface ActivePlayerEntry {
   jerseyDecal: { group: THREE.Group; dispose(): void } | null;
   defaultBat: CricketBatHandle | null;
   equippedBatObj: THREE.Object3D | null;
+  bones: Partial<Record<CanonicalBoneId, THREE.Bone>>;
   targetPos?: THREE.Vector3;
+  homePos?: THREE.Vector3;
+  chasePhase?: 'idle' | 'chasing' | 'returning';
   isLeftHanded?: boolean;
   isMoving?: boolean;
 }
@@ -309,6 +317,9 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
   const parsedAssetCache = new Map<string, LoadedGltfAsset>();
   const inFlightLoads = new Map<string, Promise<LoadedGltfAsset | null>>();
   const activeEntries = new Map<PlayerSlotId, ActivePlayerEntry>();
+  let activeUmpireSignal: UmpireSignalKind = 'none';
+  let umpireSignalTimer = 0;
+  let batterRunTimer = 0;
   let syncGeneration = 0;
 
   // Balanced Softbox Key Light illuminating striker without blowing out white pads/pitch
@@ -643,8 +654,11 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
           jerseyDecal,
           defaultBat,
           equippedBatObj,
+          bones,
           isLeftHanded,
+          homePos: new THREE.Vector3(root.position.x, root.position.y, root.position.z),
           targetPos: new THREE.Vector3(root.position.x, root.position.y, root.position.z),
+          chasePhase: 'idle',
           isMoving: false,
         });
       } catch (err) {
@@ -758,13 +772,63 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       bowler.anim.setBaseState('idle');
       bowler.anim.playState('idle', 0.25);
     },
-    triggerFielderReaction(): void {
+    triggerFielderReaction(ballX?: number, ballZ?: number, isBoundary?: boolean): void {
+      if (ballX === undefined || ballZ === undefined) {
+        for (const id of FIELDER_SLOT_IDS) {
+          activeEntries.get(id)?.anim.playState('catching', 0.2);
+        }
+        return;
+      }
+      // Dispatch the nearest outfielder to actually sprint toward the ball interception point!
+      let nearestEntry: ActivePlayerEntry | null = null;
+      let nearestDist = Infinity;
       for (const id of FIELDER_SLOT_IDS) {
-        activeEntries.get(id)?.anim.playState('catching', 0.2);
+        const entry = activeEntries.get(id);
+        if (!entry) continue;
+        const d = Math.hypot(entry.root.position.x - ballX, entry.root.position.z - ballZ);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestEntry = entry;
+        }
+      }
+      if (nearestEntry) {
+        if (!nearestEntry.targetPos) nearestEntry.targetPos = nearestEntry.root.position.clone();
+        const tx = THREE.MathUtils.clamp(ballX, -58, 58);
+        const tz = THREE.MathUtils.clamp(ballZ, -64, 64);
+        nearestEntry.targetPos.set(tx, 0.0, tz);
+        nearestEntry.chasePhase = 'chasing';
+        if (isBoundary && nearestDist > 9) {
+          nearestEntry.anim.playState('diving', 0.14);
+        } else {
+          nearestEntry.anim.setSpeed(1.25);
+          nearestEntry.anim.playState('run', 0.14);
+        }
       }
     },
     triggerKeeperCatch(): void {
       activeEntries.get('wicketkeeper')?.anim.playState('catching', 0.16);
+    },
+    updateKeeperTrack(ballX: number, isSpin: boolean): void {
+      const keeper = activeEntries.get('wicketkeeper');
+      if (!keeper) return;
+      const desiredX = THREE.MathUtils.clamp(ballX * 0.72, -1.65, 1.65);
+      const desiredZ = isSpin ? 11.4 : 13.8; // Stand up to spin, back to pace!
+      keeper.root.position.x = THREE.MathUtils.lerp(keeper.root.position.x, desiredX, 0.12);
+      keeper.root.position.z = THREE.MathUtils.lerp(keeper.root.position.z, desiredZ, 0.08);
+    },
+    triggerBatterRunBurst(runs: number): void {
+      if (runs <= 0) return;
+      batterRunTimer = Math.min(2.4, 0.9 + runs * 0.45);
+      for (const id of ['striker', 'nonstriker'] as PlayerSlotId[]) {
+        const p = activeEntries.get(id);
+        if (!p) continue;
+        p.anim.setSpeed(1.25);
+        p.anim.playState('run', 0.14);
+      }
+    },
+    triggerUmpireSignal(signal: UmpireSignalKind): void {
+      activeUmpireSignal = signal;
+      umpireSignalTimer = signal === 'none' ? 0 : 1.7;
     },
     applyFieldFormation(formationId: FieldFormationId): void {
       const form = FIELD_FORMATIONS[formationId];
@@ -774,7 +838,10 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
         const spot = form.spots[idx];
         if (!entry || !spot) return;
         if (!entry.targetPos) entry.targetPos = entry.root.position.clone();
+        if (!entry.homePos) entry.homePos = entry.root.position.clone();
+        entry.homePos.set(spot.x, 0.0, spot.z);
         entry.targetPos.set(spot.x, 0.0, spot.z);
+        entry.chasePhase = 'idle';
         // Close catching positions use deep crouch ('catching'), others use athletic 'ready_position'
         const isCloseCatcher = /slip|gully|short leg|silly point/i.test(spot.role);
         entry.anim.setBaseState(isCloseCatcher ? 'catching' : 'ready_position');
@@ -840,34 +907,96 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       }
     },
     update(_elapsedSeconds: number, dt: number): void {
+      // Coordinated running between wickets along parallel non-colliding lanes!
+      if (batterRunTimer > 0) {
+        batterRunTimer = Math.max(0, batterRunTimer - dt);
+        const striker = activeEntries.get('striker');
+        const nonStriker = activeEntries.get('nonstriker');
+        if (striker && nonStriker) {
+          if (batterRunTimer > 0) {
+            const p = 1 - Math.abs((batterRunTimer % 1.1) - 0.55) / 0.55;
+            striker.root.position.x = -0.82;
+            striker.root.position.z = THREE.MathUtils.lerp(8.75, -8.5, p * 0.48);
+            nonStriker.root.position.x = 0.88;
+            nonStriker.root.position.z = THREE.MathUtils.lerp(-8.9, 8.5, p * 0.48);
+          } else {
+            // Smooth return to creases & ready stances
+            striker.root.position.set(
+              striker.isLeftHanded ? -striker.slot.pos[0] : striker.slot.pos[0],
+              striker.slot.pos[1],
+              striker.slot.pos[2],
+            );
+            striker.anim.setSpeed(1.0);
+            striker.anim.playState('batting_stance', 0.22);
+            nonStriker.root.position.set(
+              nonStriker.slot.pos[0],
+              nonStriker.slot.pos[1],
+              nonStriker.slot.pos[2],
+            );
+            nonStriker.anim.setSpeed(1.0);
+            nonStriker.anim.playState('ready_position', 0.22);
+          }
+        }
+      }
+
       for (const entry of activeEntries.values()) {
-        // Smooth, non-teleporting fielder movement toward dynamic formation spots!
+        // Smooth, non-teleporting fielder movement + throw + return to position!
         if (entry.targetPos && FIELDER_SLOT_IDS.includes(entry.slot.id)) {
           const dx = entry.targetPos.x - entry.root.position.x;
           const dz = entry.targetPos.z - entry.root.position.z;
           const dist = Math.hypot(dx, dz);
-          if (dist > 0.25) {
-            const moveDist = Math.min(dist, dt * 6.5);
+          if (dist > 0.3) {
+            const spd = entry.chasePhase === 'chasing' ? 8.2 : 6.0;
+            const moveDist = Math.min(dist, dt * spd);
             entry.root.position.x += (dx / dist) * moveDist;
             entry.root.position.z += (dz / dist) * moveDist;
             entry.root.rotation.y = Math.atan2(dx, dz);
             if (!entry.isMoving) {
               entry.isMoving = true;
-              entry.anim.playState('run', 0.18);
+              entry.anim.playState('run', 0.16);
             }
+          } else if (entry.chasePhase === 'chasing') {
+            // Reached ball interception point -> face stumps, throw, then jog back home!
+            entry.root.rotation.y = Math.atan2(-entry.root.position.x, 10.06 - entry.root.position.z);
+            entry.anim.setSpeed(1.0);
+            entry.anim.playState('throwing', 0.14);
+            entry.chasePhase = 'returning';
+            if (entry.homePos) entry.targetPos.copy(entry.homePos);
           } else if (entry.isMoving) {
             entry.isMoving = false;
+            entry.chasePhase = 'idle';
             entry.root.position.x = entry.targetPos.x;
             entry.root.position.z = entry.targetPos.z;
-            // Face straight back toward the striker at (0, 8.75)
-            entry.root.rotation.y = Math.atan2(
-              -entry.root.position.x,
-              8.75 - entry.root.position.z,
-            );
+            entry.root.rotation.y = Math.atan2(-entry.root.position.x, 8.75 - entry.root.position.z);
+            entry.anim.setSpeed(1.0);
             entry.anim.playState(entry.slot.defaultState, 0.24);
           }
         }
         entry.anim.update(dt);
+      }
+
+      // Authentic confirmed Umpire Signals (layered directly onto arm bones post-mixer!)
+      if (umpireSignalTimer > 0) {
+        umpireSignalTimer = Math.max(0, umpireSignalTimer - dt);
+        if (umpireSignalTimer <= 0) activeUmpireSignal = 'none';
+      }
+      const ump = activeEntries.get('umpire');
+      if (ump && activeUmpireSignal !== 'none') {
+        const lArm = ump.bones.leftUpperArm;
+        const rArm = ump.bones.rightUpperArm;
+        if (activeUmpireSignal === 'wide') {
+          if (lArm) lArm.rotation.z = -1.35;
+          if (rArm) rArm.rotation.z = 1.35;
+        } else if (activeUmpireSignal === 'six') {
+          if (lArm) lArm.rotation.z = -2.45;
+          if (rArm) rArm.rotation.z = 2.45;
+        } else if (activeUmpireSignal === 'out') {
+          if (rArm) rArm.rotation.z = 2.5;
+        } else if (activeUmpireSignal === 'no_ball') {
+          if (rArm) rArm.rotation.z = 1.45;
+        } else if (activeUmpireSignal === 'four') {
+          if (rArm) rArm.rotation.z = 1.3 + Math.sin(performance.now() * 0.015) * 0.45;
+        }
       }
     },
     dispose(): void {

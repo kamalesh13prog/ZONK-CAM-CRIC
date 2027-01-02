@@ -74,8 +74,11 @@ export interface GameplayHooks {
   triggerBowlerAction: (style: BowlingStyle) => void;
   setBowlerPositionZ: (z: number, running?: boolean, speedScale?: number) => void;
   resetBowlerPosition: () => void;
-  triggerFielderReaction: () => void;
+  triggerFielderReaction: (ballX?: number, ballZ?: number, isBoundary?: boolean) => void;
   triggerKeeperCatch: () => void;
+  updateKeeperTrack?: (ballX: number, isSpin: boolean) => void;
+  triggerBatterRunBurst?: (runs: number) => void;
+  triggerUmpireSignal?: (signal: 'none' | 'wide' | 'no_ball' | 'four' | 'six' | 'out') => void;
   onFieldFormationChanged?: (formation: FieldFormationId) => void;
   getStrikerBatWorldState?: () => BatTransformSample | null;
   triggerStumpsShatter: () => void;
@@ -97,12 +100,12 @@ const SHOT_TO_ANIM: Record<BattingShotType, CricketAnimationState> = {
   cover_drive: 'cover_drive',
   on_drive: 'straight_drive',
   pull_shot: 'pull_shot',
-  hook_shot: 'pull_shot',
+  hook_shot: 'hook_shot',
   cut_shot: 'cut_shot',
   square_cut: 'cut_shot',
-  sweep: 'pull_shot',
-  reverse_sweep: 'cut_shot',
-  lofted_drive: 'straight_drive',
+  sweep: 'sweep',
+  reverse_sweep: 'reverse_sweep',
+  lofted_drive: 'lofted_shot',
 };
 
 /**
@@ -591,7 +594,10 @@ export class GameplayController {
     this.phase = 'ball_hit';
     this.phaseTimer = 0;
     this.shotPendingTimeout = 4.2;
-    this.hooks.triggerFielderReaction();
+    // Predict landing/interception point ~0.95s ahead so the nearest fielder sprints realistically!
+    const predX = contact.contactPoint.x + contact.exitVelocity.x * 0.95;
+    const predZ = contact.contactPoint.z + contact.exitVelocity.z * 0.95;
+    this.hooks.triggerFielderReaction(predX, predZ, contact.exitSpeedKmh > 96);
 
     const powerText =
       contact.contactKind === 'THIN_EDGE' || contact.contactKind === 'THICK_EDGE'
@@ -647,26 +653,34 @@ export class GameplayController {
 
     if (rec.kind === 'six') {
       this.commentary.emit('six', cCtx);
+      this.hooks.triggerUmpireSignal?.('six');
       this.replay.saveHighlight('six', 'SIX! MAXIMUM!', snap.oversText, delLabel, snap.strikerName, snap.bowlerName);
     } else if (rec.kind === 'four') {
       this.commentary.emit('four', cCtx);
+      this.hooks.triggerUmpireSignal?.('four');
       this.replay.saveHighlight('four', 'FOUR! BOUNDARY!', snap.oversText, delLabel, snap.strikerName, snap.bowlerName);
     } else if (rec.kind === 'wicket') {
       const wType = /caught/i.test(rec.label) ? 'catch' : /run\s*out/i.test(rec.label) ? 'run_out' : 'wicket';
       this.commentary.emit(wType, cCtx);
+      this.hooks.triggerUmpireSignal?.('out');
       this.replay.saveHighlight(wType, rec.label, snap.oversText, delLabel, snap.strikerName, snap.bowlerName);
     } else if (rec.kind === 'wide') {
       this.commentary.emit('wide', cCtx);
+      this.hooks.triggerUmpireSignal?.('wide');
     } else if (rec.kind === 'no_ball') {
       this.commentary.emit('no_ball', cCtx);
+      this.hooks.triggerUmpireSignal?.('no_ball');
     } else if (rec.runs === 0) {
       this.commentary.emit('dot', cCtx);
     } else if (rec.runs === 1) {
       this.commentary.emit('single', cCtx);
+      this.hooks.triggerBatterRunBurst?.(1);
     } else if (rec.runs === 2) {
       this.commentary.emit('double', cCtx);
+      this.hooks.triggerBatterRunBurst?.(2);
     } else {
       this.commentary.emit('three', cCtx);
+      this.hooks.triggerBatterRunBurst?.(3);
     }
 
     // Check milestones (50, 100) & match result commentary
@@ -828,6 +842,12 @@ export class GameplayController {
         return;
       }
 
+      if (this.phase === 'ball_in_flight') {
+        this.hooks.updateKeeperTrack?.(
+          this.physics.position.x,
+          this.currentDelivery?.preset.style === 'spin',
+        );
+      }
       if (this.phase === 'ball_in_flight' && events.passedCrease) {
         this.hooks.triggerKeeperCatch();
         const strikerRec = squadManager.getActiveOnPitchInfo().striker;

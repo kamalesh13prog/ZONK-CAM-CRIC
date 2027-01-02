@@ -93,6 +93,48 @@ export const FIELD_FORMATIONS: Record<FieldFormationId, { label: string; spots: 
       { role: 'Third Man', x: 32.0, z: 33.0 },
     ],
   },
+  middle_overs: {
+    label: 'Middle Overs',
+    spots: [
+      { role: 'Point', x: 18.0, z: 5.0 },
+      { role: 'Cover', x: 22.0, z: -6.0 },
+      { role: 'Deep Cover', x: 44.0, z: -16.0 },
+      { role: 'Long-off', x: 16.0, z: -48.0 },
+      { role: 'Long-on', x: -16.0, z: -48.0 },
+      { role: 'Deep Mid-wkt', x: -46.0, z: -14.0 },
+      { role: 'Mid-wicket', x: -20.0, z: -2.0 },
+      { role: 'Square Leg', x: -22.0, z: 10.0 },
+      { role: 'Third Man', x: 36.0, z: 32.0 },
+    ],
+  },
+  test_attacking: {
+    label: 'Test Attacking',
+    spots: [
+      { role: 'First Slip', x: 2.1, z: 12.2 },
+      { role: 'Second Slip', x: 3.6, z: 11.8 },
+      { role: 'Third Slip', x: 5.1, z: 11.2 },
+      { role: 'Gully', x: 7.5, z: 9.4 },
+      { role: 'Short Leg', x: -2.8, z: 7.4 },
+      { role: 'Silly Point', x: 3.2, z: 6.9 },
+      { role: 'Cover', x: 16.5, z: -2.0 },
+      { role: 'Mid-off', x: 10.5, z: -16.5 },
+      { role: 'Mid-on', x: -10.5, z: -16.5 },
+    ],
+  },
+  test_defensive: {
+    label: 'Test Defensive',
+    spots: [
+      { role: 'First Slip', x: 2.3, z: 12.4 },
+      { role: 'Deep Point', x: 46.0, z: 6.0 },
+      { role: 'Cover', x: 24.0, z: -6.0 },
+      { role: 'Deep Cover', x: 44.0, z: -18.0 },
+      { role: 'Mid-off', x: 14.0, z: -24.0 },
+      { role: 'Long-on', x: -18.0, z: -46.0 },
+      { role: 'Deep Mid-wkt', x: -45.0, z: -12.0 },
+      { role: 'Deep Sq Leg', x: -44.0, z: 14.0 },
+      { role: 'Fine Leg', x: -30.0, z: 36.0 },
+    ],
+  },
 };
 
 export interface FieldingOutcome {

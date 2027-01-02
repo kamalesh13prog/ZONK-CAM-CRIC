@@ -22,9 +22,12 @@ export type FieldFormationId =
   | 'attacking'
   | 'defensive'
   | 'powerplay'
+  | 'middle_overs'
   | 'death'
   | 'spin'
-  | 'pace';
+  | 'pace'
+  | 'test_attacking'
+  | 'test_defensive';
 
 export type GameControlMode = 'human_bat_ai_bowl' | 'ai_bat_human_bowl' | 'ai_vs_ai';
 
