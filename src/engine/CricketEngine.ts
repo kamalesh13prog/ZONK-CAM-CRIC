@@ -65,9 +65,10 @@ const PREF_STORAGE_KEY = 'renderer-preference-v2';
 
 const CAMERA_PRESETS: Record<StadiumCameraView, CameraPresetPose> = {
   field: {
-    // Elevated broadcast behind-the-batter camera keeping striker feet & contact shadow clear of bottom HUD
-    position: new THREE.Vector3(0.55, 4.15, 20.6),
-    target: new THREE.Vector3(0.0, 0.15, -18.0),
+    // Elevated behind-keeper broadcast batting view:
+    // striker large & side-on, keeper visible at lower edge, bowler/umpire/non-striker far end, full stadium!
+    position: new THREE.Vector3(0.85, 4.95, 24.4),
+    target: new THREE.Vector3(0.0, -0.55, -13.0),
   },
   overview: {
     // High side-diagonal inside upper bowl rim (clears roof canopy & all 4 corner floodlight towers)
@@ -347,7 +348,29 @@ export class CricketEngine {
 
   bowlNextBall(): void {
     this.matchActive = true;
-    this.stadium.gameplay.bowlNextBall();
+    this.stadium.gameplay.bowlNextBall(false);
+  }
+
+  startWarmUpBall(): void {
+    this.matchActive = true;
+    this.stadium.gameplay.startWarmUpBall();
+  }
+
+  startBowlCountdown(): void {
+    this.matchActive = true;
+    this.stadium.gameplay.startBowlCountdown();
+  }
+
+  toggleLoftedMode(): boolean {
+    return this.stadium.gameplay.toggleLoftedMode();
+  }
+
+  playDirectedShot(dirX: number, dirY: number, speedNorm = 0.85): BattingShotType {
+    return this.stadium.gameplay.playDirectedShot(dirX, dirY, speedNorm);
+  }
+
+  setOrbitEnabled(enabled: boolean): void {
+    this.controls.enabled = enabled;
   }
 
   playShot(shot: BattingShotType): void {
@@ -673,13 +696,20 @@ export class CricketEngine {
     else if (key === 'e') { if (this.matchActive) this.playShot('cover_drive'); }
     else if (key === 's') { if (this.matchActive) this.playShot('pull_shot'); }
     else if (key === 'd') { if (this.matchActive) this.playShot('cut_shot'); }
+    else if (key === 'x') { if (this.matchActive) this.playShot('leave'); }
+    else if (key === 'z') { if (this.matchActive) this.playShot('duck'); }
+    else if (key === 'l') { if (this.matchActive) this.toggleLoftedMode(); }
     else if (key === 'm') void this.setTimeOfDay('morning');
-    else if (key === 'a') void this.setTimeOfDay('afternoon');
-    else if (key === 'n') void this.setTimeOfDay('night');
+    else if (key === 'a') {
+      if (this.matchActive) this.playShot('on_drive');
+      else void this.setTimeOfDay('afternoon');
+    } else if (key === 'n') void this.setTimeOfDay('night');
     else if (key === 'p') this.togglePostFx();
     else if (key === 'c') this.triggerCrowdReaction('cheer');
-    else if (key === 'v') this.triggerCrowdReaction('celebration');
-    else if (key === 'u') void this.toggleAudio();
+    else if (key === 'v') {
+      if (this.matchActive) this.playShot('sweep');
+      else this.triggerCrowdReaction('celebration');
+    } else if (key === 'u') void this.toggleAudio();
   };
 
   private readonly handleVisibilityChange = (): void => {
@@ -789,11 +819,14 @@ export class CricketEngine {
       }
 
       const frameMetrics = this.renderer.getFrameMetrics();
+      const postStats = this.postProcessing?.getLastSceneStats();
+      const drawCalls = postStats && postStats.drawCalls > 0 ? postStats.drawCalls : frameMetrics.drawCalls;
+      const triangles = postStats && postStats.triangles > 0 ? postStats.triangles : frameMetrics.triangles;
       this.events.emit('metrics', {
         fps,
         frameTimeMs: avgFrameSec * 1000,
-        drawCalls: frameMetrics.drawCalls,
-        triangles: frameMetrics.triangles,
+        drawCalls,
+        triangles,
         geometries: frameMetrics.geometries,
         textures: frameMetrics.textures,
         pixelRatio: this.currentPixelRatio,

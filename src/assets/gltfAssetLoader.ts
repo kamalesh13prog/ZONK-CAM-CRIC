@@ -82,6 +82,7 @@ export function matchClipToState(
     batting: ['battingstance', 'batting', 'stance', 'ready'],
     front_foot_defence: ['frontfootdefence', 'frontfootdefense', 'defensiveshot', 'defence', 'defense', 'block'],
     back_foot_defence: ['backfootdefence', 'backfootdefense', 'backfoot'],
+    duck: ['duck', 'evade', 'bouncer'],
     cover_drive: ['coverdrive', 'offdrive', 'drive'],
     straight_drive: ['straightdrive', 'on_drive', 'ondrive'],
     pull_shot: ['pullshot', 'pull'],

@@ -1,5 +1,7 @@
 import './styles.css';
 import { DEFAULT_GRAPHICS_QUALITY, DEFAULT_TIME_OF_DAY } from './core/config';
+import { SwipeBattingInput } from './controls/SwipeBattingInput';
+import { WebcamBattingInput } from './controls/WebcamBattingInput';
 import { CricketEngine } from './engine/CricketEngine';
 import { AssetStudioModal } from './ui/AssetStudioModal';
 import { BroadcastChrome } from './ui/BroadcastChrome';
@@ -39,6 +41,28 @@ async function bootstrap(): Promise<void> {
   let settingsVisible = false;
   let hud!: StadiumHud;
   let matchHud!: MatchHud;
+  let swipeBatMode = false;
+  let webcamBatMode = false;
+
+  const webcamInput = new WebcamBattingInput(hudRoot, {
+    onSwing: (ev) => {
+      engine.playDirectedShot(ev.dirX, ev.dirY, ev.speedNorm);
+    },
+    onFallbackToSwipe: () => {
+      webcamBatMode = false;
+      swipeBatMode = true;
+      engine.setOrbitEnabled(false);
+      matchHud.setInputModeState(webcamBatMode, swipeBatMode);
+    },
+  });
+
+  const swipeInput = new SwipeBattingInput(hudRoot, canvas, {
+    isActive: () => swipeBatMode && homeScreen.getScreen() === 'match',
+    onSwipeShot: (dirX, dirY, speedNorm) => {
+      engine.playDirectedShot(dirX, dirY, speedNorm);
+    },
+  });
+  void swipeInput;
 
   const homeScreen = new HomeScreen(hudRoot, {
     onOpenTournament: () => {
@@ -83,6 +107,11 @@ async function bootstrap(): Promise<void> {
     },
     onReturnHomeFromMatch: () => {
       activeTrnMatch = null;
+      webcamBatMode = false;
+      swipeBatMode = false;
+      webcamInput.stop();
+      engine.setOrbitEnabled(true);
+      matchHud.setInputModeState(false, false);
       matchHud.setVisible(false);
       chrome.setMatchChromeVisible(false);
       hud.setPanelVisible(false);
@@ -141,7 +170,25 @@ async function bootstrap(): Promise<void> {
   };
   matchHud = new MatchHud(hudRoot, {
     onBowl: () => engine.bowlNextBall(),
+    onWarmUp: () => engine.startWarmUpBall(),
+    onCountdown: () => engine.startBowlCountdown(),
     onShot: (shot) => engine.playShot(shot),
+    onToggleLofted: () => engine.toggleLoftedMode(),
+    onToggleWebcamBat: () => {
+      if (webcamBatMode) {
+        webcamBatMode = false;
+        webcamInput.stop();
+      } else {
+        webcamBatMode = true;
+        void webcamInput.start();
+      }
+      matchHud.setInputModeState(webcamBatMode, swipeBatMode);
+    },
+    onToggleSwipeBat: () => {
+      swipeBatMode = !swipeBatMode;
+      engine.setOrbitEnabled(!swipeBatMode);
+      matchHud.setInputModeState(webcamBatMode, swipeBatMode);
+    },
     onToggleBowlingStyle: () => {
       const next = engine.toggleBowlingStyle();
       matchHud.updateBowlingStyle(next);

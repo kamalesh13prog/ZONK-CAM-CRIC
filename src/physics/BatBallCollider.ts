@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export type PhysicalShotType =
   | 'defensive'
   | 'leave'
+  | 'duck'
   | 'straight_drive'
   | 'cover_drive'
   | 'on_drive'
@@ -12,7 +13,8 @@ export type PhysicalShotType =
   | 'square_cut'
   | 'sweep'
   | 'reverse_sweep'
-  | 'lofted_drive';
+  | 'lofted_drive'
+  | 'lofted_cover';
 
 export type PhysicalTimingGrade =
   | 'PERFECT'
@@ -64,6 +66,14 @@ export interface ShotKinematicsSpec {
 export const SHOT_KINEMATICS: Record<PhysicalShotType, ShotKinematicsSpec> = {
   leave: {
     swingDir: new THREE.Vector3(0, 0.8, 0.2).normalize(),
+    faceNormal: new THREE.Vector3(0, 1, 0),
+    baseSwingSpeedMs: 0,
+    idealImpactZ: 8.6,
+    restitution: 0,
+    loftBias: 0,
+  },
+  duck: {
+    swingDir: new THREE.Vector3(0, -1, 0).normalize(),
     faceNormal: new THREE.Vector3(0, 1, 0),
     baseSwingSpeedMs: 0,
     idealImpactZ: 8.6,
@@ -158,6 +168,14 @@ export const SHOT_KINEMATICS: Record<PhysicalShotType, ShotKinematicsSpec> = {
     restitution: 0.68,
     loftBias: 0.54,
   },
+  lofted_cover: {
+    swingDir: new THREE.Vector3(0.58, 0.44, -0.68).normalize(),
+    faceNormal: new THREE.Vector3(0.58, 0.4, -0.71).normalize(),
+    baseSwingSpeedMs: 24.0,
+    idealImpactZ: 7.78,
+    restitution: 0.67,
+    loftBias: 0.52,
+  },
 };
 
 export const DEFAULT_BAT_HALF_EXTENTS = new THREE.Vector3(0.062, 0.3, 0.036);
@@ -170,6 +188,7 @@ export interface PhysicalContactResult {
   swingDirection: THREE.Vector3;
   exitVelocity: THREE.Vector3;
   exitSpeedKmh: number;
+  swingSpeedKmh: number;
   powerScalar: number;
   isEdge: boolean;
   isLofted: boolean;
@@ -194,6 +213,7 @@ export function testSweptBatBallContact(
   prevBat: BatTransformSample,
   currBat: BatTransformSample,
   batterAttrs?: { power?: number; timing?: number; technique?: number; defense?: number },
+  swingSpeedMultiplier = 1.0,
 ): PhysicalContactResult {
   const spec = SHOT_KINEMATICS[shot];
   const missResult = (grade: PhysicalTimingGrade, deltaZ: number): PhysicalContactResult => ({
@@ -204,6 +224,7 @@ export function testSweptBatBallContact(
     swingDirection: spec.swingDir.clone(),
     exitVelocity: incomingVel.clone(),
     exitSpeedKmh: 0,
+    swingSpeedKmh: Math.round(spec.baseSwingSpeedMs * THREE.MathUtils.clamp(swingSpeedMultiplier, 0.55, 1.35) * 3.6),
     powerScalar: 0,
     isEdge: false,
     isLofted: false,
@@ -212,7 +233,7 @@ export function testSweptBatBallContact(
     deltaZ,
   });
 
-  if (shot === 'leave') {
+  if (shot === 'leave' || shot === 'duck') {
     return missResult('MISS', currBallPos.z - spec.idealImpactZ);
   }
 
@@ -344,8 +365,9 @@ export function testSweptBatBallContact(
     MISS: 0,
   };
   const eff = timingEfficiency[grade];
+  const clampedMult = THREE.MathUtils.clamp(swingSpeedMultiplier, 0.55, 1.35);
   const sweetSpotFactor = 1.0 - Math.min(0.45, Math.abs(localOffsetY) * 0.28 + absEdge * 0.24);
-  const batSpeed = spec.baseSwingSpeedMs * powerScale * eff * sweetSpotFactor;
+  const batSpeed = spec.baseSwingSpeedMs * clampedMult * powerScale * eff * sweetSpotFactor;
 
   const swingVel = spec.swingDir.clone().multiplyScalar(batSpeed);
   const faceNormal = spec.faceNormal.clone().normalize();
@@ -404,9 +426,14 @@ export function testSweptBatBallContact(
     swingDirection: spec.swingDir.clone(),
     exitVelocity: reflected,
     exitSpeedKmh: Math.round(reflected.length() * 3.6),
-    powerScalar: THREE.MathUtils.clamp(eff * sweetSpotFactor * powerScale, 0.15, 1.2),
+    swingSpeedKmh: Math.round(batSpeed * 3.6),
+    powerScalar: THREE.MathUtils.clamp(eff * sweetSpotFactor * powerScale * clampedMult, 0.15, 1.25),
     isEdge,
-    isLofted: reflected.y >= 6.8 || shot === 'lofted_drive' || shot === 'hook_shot',
+    isLofted:
+      reflected.y >= 6.8 ||
+      shot === 'lofted_drive' ||
+      shot === 'lofted_cover' ||
+      shot === 'hook_shot',
     localOffsetX,
     localOffsetY,
     deltaZ,

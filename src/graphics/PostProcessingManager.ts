@@ -71,6 +71,7 @@ export interface PostProcessingHandle {
     postFxEnabled: boolean;
   }): void;
   render(overrideScene?: THREE.Scene): void;
+  getLastSceneStats(): { drawCalls: number; triangles: number } | null;
   dispose(): void;
 }
 
@@ -118,6 +119,9 @@ export function createPostProcessingManager(
       render(overrideScene?: THREE.Scene): void {
         renderer.render(overrideScene ?? scene, camera);
       },
+      getLastSceneStats(): null {
+        return null;
+      },
       dispose(): void {
         renderer.domElement.style.filter = 'none';
       },
@@ -129,6 +133,14 @@ export function createPostProcessingManager(
 
   const composer = new EffectComposer(glRendererInstance);
   const renderPass = new RenderPass(scene, camera);
+  let lastSceneCalls = 0;
+  let lastSceneTris = 0;
+  const origRenderPass = renderPass.render.bind(renderPass);
+  renderPass.render = (r, writeBuffer, readBuffer, deltaTime, maskActive) => {
+    origRenderPass(r, writeBuffer, readBuffer, deltaTime, maskActive);
+    lastSceneCalls = glRendererInstance.info.render.calls;
+    lastSceneTris = glRendererInstance.info.render.triangles;
+  };
   composer.addPass(renderPass);
 
   // Subtle Depth of Field — strictly enabled ONLY during cinematic showcase views!
@@ -207,7 +219,12 @@ export function createPostProcessingManager(
         composer.render();
       } else {
         renderer.render(overrideScene ?? scene, camera);
+        lastSceneCalls = glRendererInstance.info.render.calls;
+        lastSceneTris = glRendererInstance.info.render.triangles;
       }
+    },
+    getLastSceneStats(): { drawCalls: number; triangles: number } {
+      return { drawCalls: lastSceneCalls, triangles: lastSceneTris };
     },
     dispose(): void {
       composer.dispose();

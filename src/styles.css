@@ -4400,3 +4400,231 @@ body,
     gap: 18px;
   }
 }
+
+/* ── Phase P1: Batting Core (Field-Map, Timing Ring, Telemetry, Webcam, Swipe) ── */
+.mh-ring-wrap[hidden],
+.mh-countdown[hidden],
+.mh-grade-pop[hidden],
+.mh-telemetry[hidden],
+.wc-pip[hidden],
+.wc-blocked[hidden] {
+  display: none !important;
+}
+
+.sw-trail-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 22;
+}
+
+.mh-countdown {
+  position: fixed;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 22px;
+  border-radius: 999px;
+  background: rgba(8, 22, 36, 0.92);
+  border: 1.5px solid #bef239;
+  color: #bef239;
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+  z-index: 28;
+}
+
+.mh-grade-pop {
+  position: fixed;
+  top: 122px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  pointer-events: none;
+  z-index: 27;
+}
+.mh-grade--perfect { background: #10b981; color: #052014; border: 1.5px solid #bef239; }
+.mh-grade--good { background: #0ea5e9; color: #041926; }
+.mh-grade--early, .mh-grade--late { background: #f59e0b; color: #201202; }
+.mh-grade--miss { background: #ef4444; color: #fff; }
+
+.mh-side-cluster {
+  position: fixed;
+  right: 16px;
+  bottom: 136px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 26;
+}
+
+.mh-telemetry {
+  min-width: 170px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(8, 19, 30, 0.88);
+  border: 1px solid rgba(190, 242, 57, 0.45);
+  backdrop-filter: blur(8px);
+  color: #f1f5f9;
+  font-size: 11px;
+}
+.mh-tel-title { font-weight: 900; color: #bef239; letter-spacing: 0.05em; margin-bottom: 3px; }
+.mh-tel-row { display: flex; justify-content: space-between; gap: 8px; color: #cbd5e1; }
+.mh-tel-row strong { color: #fff; }
+.mh-tel-res { margin-top: 4px; font-weight: 700; color: #38bdf8; }
+
+.mh-ring-wrap {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  border-radius: 999px;
+  background: rgba(8, 19, 30, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mh-ring-svg { width: 62px; height: 62px; }
+.mh-ring-lbl {
+  position: absolute;
+  font-size: 8px;
+  font-weight: 900;
+  color: #bef239;
+  letter-spacing: 0.06em;
+}
+
+.mh-map-slot {
+  position: fixed;
+  left: 14px;
+  bottom: 132px;
+  z-index: 26;
+  pointer-events: none;
+}
+.fm-radar {
+  width: 96px;
+  height: 104px;
+  border-radius: 12px;
+  background: rgba(7, 17, 27, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  padding: 4px;
+  backdrop-filter: blur(6px);
+}
+.fm-svg { width: 100%; height: 100%; display: block; }
+
+.mh-bar--compact {
+  padding: 6px 12px;
+  gap: 10px;
+}
+.mh-shot-row--p1 {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.mh-shot-row--p1 .mh-shot-btn {
+  padding: 4px 7px;
+  font-size: 10.5px;
+}
+.mh-loft-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 23, 42, 0.85);
+  color: #e2e8f0;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.mh-loft-btn.is-lofted {
+  background: #bef239;
+  color: #09180a;
+  border-color: #bef239;
+}
+.mh-mini-btn.is-active {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: #10b981;
+  color: #d1fae5;
+}
+
+/* On-Device Webcam Batting PiP */
+.wc-pip {
+  position: fixed;
+  right: 14px;
+  top: 58px;
+  width: 236px;
+  border-radius: 12px;
+  background: rgba(8, 17, 27, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(10px);
+  padding: 8px;
+  color: #e2e8f0;
+  font-size: 10.5px;
+  z-index: 42;
+  pointer-events: auto;
+}
+.wc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+.wc-status { font-weight: 800; font-size: 10px; letter-spacing: 0.05em; color: #f87171; }
+.wc-status.is-live { color: #4ade80; }
+.wc-privacy { font-size: 9px; padding: 1px 6px; border-radius: 999px; background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+.wc-stage { position: relative; width: 100%; height: 150px; border-radius: 8px; overflow: hidden; background: #04090f; }
+.wc-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wc-video.is-mirror { transform: scaleX(-1); }
+.wc-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.wc-blocked {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 10px;
+  background: rgba(6, 13, 22, 0.94);
+  gap: 6px;
+}
+.wc-blocked strong { color: #fbbf24; font-size: 12px; }
+.wc-blocked p { margin: 0; font-size: 10.5px; color: #cbd5e1; line-height: 1.3; }
+.wc-btn-lime {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: none;
+  background: #bef239;
+  color: #081808;
+  font-weight: 800;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.wc-guide { margin: 5px 0; font-size: 9.5px; color: #94a3b8; line-height: 1.25; }
+.wc-meter { height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-bottom: 6px; }
+.wc-meter-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #bef239); transition: width 60ms linear; }
+.wc-controls { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.wc-mini {
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.85);
+  color: #e2e8f0;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.wc-mini.is-on { border-color: #10b981; color: #6ee7b7; }
+.wc-mini.wc-test { background: rgba(190, 242, 57, 0.18); border-color: #bef239; color: #bef239; margin-left: auto; }
+.wc-sens { display: flex; align-items: center; gap: 3px; font-size: 9px; color: #94a3b8; }
+.wc-sens input { width: 46px; }
+
+@media (max-width: 960px) {
+  .fm-radar { width: 72px; height: 78px; }
+  .mh-map-slot { bottom: 158px; left: 8px; }
+  .mh-side-cluster { bottom: 162px; right: 8px; }
+  .mh-shot-row--p1 { overflow-x: auto; max-width: 60vw; }
+  .wc-pip { width: 196px; top: 52px; right: 8px; }
+}

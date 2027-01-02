@@ -1,4 +1,5 @@
 import type { DifficultyLevel, GameControlMode } from '@/ai/types';
+import { APP_VERSION } from '@/core/config';
 import type { EngineCapabilities, MatchFormat, TimeOfDayPreset } from '@/core/types';
 import { getTeamMeta } from '@/database/playersDatabase';
 import type { TeamId } from '@/database/types';
@@ -251,7 +252,7 @@ export class HomeScreen {
 
         <footer class="hs-footer">
           <div class="hs-foot-formats">T20 <span>|</span> ODI <span>|</span> TEST</div>
-          <div class="hs-foot-mid">v0.5.0 · <strong data-el="gfx-status">${this.graphicsLabel}</strong></div>
+          <div class="hs-foot-mid">v${APP_VERSION} · <strong data-el="gfx-status">${this.graphicsLabel}</strong></div>
           <div class="hs-foot-ctrl">Controls: Space Bowl · Q/W/E/S/D Shots · B Scorecard · H Replay · L Tournament</div>
         </footer>`;
       this.bindNav();

@@ -1,8 +1,8 @@
 import type { GraphicsQuality, GraphicsSettings, TimeOfDayPreset } from './types';
 
 export const APP_TITLE = 'ZONK CAM CRICKET 3D';
-export const APP_VERSION = '0.5.0';
-export const CURRENT_PHASE = 5;
+export const APP_VERSION = '0.6.0-p1';
+export const CURRENT_PHASE = 6;
 
 export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsSettings> = {
   low: {

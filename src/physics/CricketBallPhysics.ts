@@ -296,6 +296,7 @@ export const SPIN_DELIVERIES: DeliveryTypeId[] = [
 export type BattingShotType =
   | 'defensive'
   | 'leave'
+  | 'duck'
   | 'straight_drive'
   | 'cover_drive'
   | 'on_drive'
@@ -305,7 +306,8 @@ export type BattingShotType =
   | 'square_cut'
   | 'sweep'
   | 'reverse_sweep'
-  | 'lofted_drive';
+  | 'lofted_drive'
+  | 'lofted_cover';
 
 export type TimingGrade = 'PERFECT' | 'GOOD' | 'EARLY' | 'LATE' | 'MISS';
 export type BatContactKind = 'CLEAN' | 'THICK_EDGE' | 'THIN_EDGE' | 'MISTIMED' | 'DEFENCE' | 'MISS';
@@ -459,7 +461,7 @@ export class CricketBallPhysics {
     isLofted: boolean;
   } | null {
     if (this.wasHitByBat || this.isDead || !this.activeDelivery) return null;
-    if (shot === 'leave') {
+    if (shot === 'leave' || shot === 'duck') {
       return { grade: 'MISS', contactKind: 'MISS', exitSpeedKmh: 0, powerScalar: 0, isEdge: false, isLofted: false };
     }
 
@@ -553,7 +555,7 @@ export class CricketBallPhysics {
       };
     }
 
-    const baseSpeedByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave'>, number> = {
+    const baseSpeedByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave' | 'duck'>, number> = {
       straight_drive: 32.0,
       cover_drive: 31.2,
       on_drive: 30.8,
@@ -564,8 +566,9 @@ export class CricketBallPhysics {
       sweep: 28.0,
       reverse_sweep: 27.2,
       lofted_drive: 35.8,
+      lofted_cover: 35.0,
     };
-    const loftByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave'>, [number, number]> = {
+    const loftByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave' | 'duck'>, [number, number]> = {
       straight_drive: [4.8, 13.8],
       cover_drive: [3.4, 10.6],
       on_drive: [3.6, 10.8],
@@ -576,8 +579,9 @@ export class CricketBallPhysics {
       sweep: [2.8, 9.5],
       reverse_sweep: [3.5, 10.2],
       lofted_drive: [11.2, 18.0],
+      lofted_cover: [10.6, 17.2],
     };
-    const azimuthByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave'>, [number, number]> = {
+    const azimuthByShot: Record<Exclude<BattingShotType, 'defensive' | 'leave' | 'duck'>, [number, number]> = {
       straight_drive: [-0.22, 0.22],
       cover_drive: [0.46, 0.92],
       on_drive: [-0.72, -0.25],
@@ -588,6 +592,7 @@ export class CricketBallPhysics {
       sweep: [-1.45, -0.82],
       reverse_sweep: [0.95, 1.52],
       lofted_drive: [-0.36, 0.36],
+      lofted_cover: [0.45, 0.96],
     };
 
     const [azMin, azMax] = azimuthByShot[shot];

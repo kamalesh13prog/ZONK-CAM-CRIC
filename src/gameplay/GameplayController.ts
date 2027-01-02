@@ -46,13 +46,29 @@ export type DeliveryPhase =
   | 'ball_hit'
   | 'result';
 
+export interface ShotTelemetry {
+  shotName: string;
+  distanceM: number;
+  swingSpeedKmh: number;
+  exitSpeedKmh: number;
+  timingGrade: TimingGrade | null;
+  resultLabel: string;
+  warmUp: boolean;
+}
+
 export interface GameplayUiState {
   phase: DeliveryPhase;
   bowlingStyle: BowlingStyle;
   deliveryLabel: string;
   speedKmh: number;
-  timingProgress: number; // 0..1 as ball approaches crease (sweet spot ~0.78)
+  timingProgress: number; // 0..1 as ball approaches crease (sweet spot ~0.88)
   timingGrade: TimingGrade | null;
+  countdownSeconds: number; // 0 = inactive, 3/2/1 = player-started countdown
+  loftedMode: boolean;
+  warmUpActive: boolean;
+  warmUpDone: boolean;
+  chosenShotDirDeg: number | null; // arrow angle for Field-Map radar (0 = straight, + = off, - = leg)
+  lastShotTelemetry: ShotTelemetry | null;
   calloutText: string;
   calloutKind: 'neutral' | 'good' | 'four' | 'six' | 'wicket' | 'extra';
   score: MatchScoreSnapshot;
@@ -99,6 +115,7 @@ const TRAIL_MAX_POINTS = 34;
 const SHOT_TO_ANIM: Record<BattingShotType, CricketAnimationState> = {
   defensive: 'front_foot_defence',
   leave: 'batting_stance',
+  duck: 'duck',
   straight_drive: 'straight_drive',
   cover_drive: 'cover_drive',
   on_drive: 'straight_drive',
@@ -109,6 +126,41 @@ const SHOT_TO_ANIM: Record<BattingShotType, CricketAnimationState> = {
   sweep: 'sweep',
   reverse_sweep: 'reverse_sweep',
   lofted_drive: 'lofted_shot',
+  lofted_cover: 'lofted_shot',
+};
+
+const SHOT_DISPLAY_NAMES: Record<BattingShotType, string> = {
+  defensive: 'DEFEND',
+  leave: 'LEAVE',
+  duck: 'DUCK',
+  straight_drive: 'STRAIGHT DRIVE',
+  cover_drive: 'COVER DRIVE',
+  on_drive: 'ON DRIVE',
+  pull_shot: 'PULL SHOT',
+  hook_shot: 'HOOK SHOT',
+  cut_shot: 'CUT SHOT',
+  square_cut: 'SQUARE CUT',
+  sweep: 'SWEEP',
+  reverse_sweep: 'REVERSE SWEEP',
+  lofted_drive: 'LOFTED STRAIGHT',
+  lofted_cover: 'LOFTED COVER',
+};
+
+const SHOT_DIR_DEG: Record<BattingShotType, number> = {
+  defensive: 0,
+  leave: 0,
+  duck: 0,
+  straight_drive: 0,
+  lofted_drive: 0,
+  cover_drive: 42,
+  lofted_cover: 42,
+  cut_shot: 78,
+  square_cut: 92,
+  reverse_sweep: 105,
+  on_drive: -38,
+  pull_shot: -72,
+  hook_shot: -102,
+  sweep: -88,
 };
 
 /**
@@ -164,6 +216,8 @@ export class GameplayController {
   private readonly trailPositions: Float32Array;
   private readonly bounceRing: THREE.Mesh;
   private readonly bounceRingMat: THREE.MeshBasicMaterial;
+  private readonly timingRing: THREE.Mesh;
+  private readonly timingRingMat: THREE.MeshBasicMaterial;
   private readonly impactFlash: THREE.Mesh;
   private readonly impactFlashMat: THREE.MeshBasicMaterial;
 
@@ -182,6 +236,17 @@ export class GameplayController {
   private shotPendingTimeout = 0;
   private ballHitToBoundary = false;
   private uiEmitAccum = 0;
+
+  // Phase P1 Batting Core state
+  private loftedMode = false;
+  private warmUpPending = true;
+  private warmUpActive = false;
+  private warmUpDone = false;
+  private countdownTimer = 0; // >0 counts down 3..2..1 -> bowls
+  private lastShownCountdownInt = 0;
+  private chosenShotDirDeg: number | null = null;
+  private contactOriginPos = new THREE.Vector3(0, 0.9, 8.2);
+  private lastShotTelemetry: ShotTelemetry | null = null;
 
   constructor(initialFormat: MatchFormat, hooks: GameplayHooks) {
     this.hooks = hooks;
@@ -221,6 +286,20 @@ export class GameplayController {
     this.bounceRing.name = 'pitch_bounce_marker';
     this.bounceRing.position.set(0, PITCH_SURFACE_Y + 0.006, 3.0);
     this.group.add(this.bounceRing);
+
+    // Closing 3D timing ring over popping crease so player reads EXACT swing window!
+    const tRingGeo = new THREE.RingGeometry(0.18, 0.22, 36);
+    tRingGeo.rotateX(-Math.PI / 2);
+    this.timingRingMat = new THREE.MeshBasicMaterial({
+      color: '#bef239',
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    this.timingRing = new THREE.Mesh(tRingGeo, this.timingRingMat);
+    this.timingRing.name = 'batting_timing_ring';
+    this.timingRing.position.set(0, PITCH_SURFACE_Y + 0.015, 7.95);
+    this.group.add(this.timingRing);
 
     // Subtle crisp bat-ball impact spark ring
     const flashGeo = new THREE.SphereGeometry(0.11, 14, 10);
@@ -358,36 +437,138 @@ export class GameplayController {
     this.sfx.setVolume(volume);
   }
 
+  setLoftedMode(enabled: boolean): void {
+    this.loftedMode = enabled;
+    this.emitUi();
+  }
+
+  toggleLoftedMode(): boolean {
+    this.loftedMode = !this.loftedMode;
+    this.emitUi();
+    return this.loftedMode;
+  }
+
+  isLoftedMode(): boolean {
+    return this.loftedMode;
+  }
+
+  startWarmUpBall(): void {
+    if (this.phase === 'bowler_runup' || this.phase === 'ball_in_flight' || this.phase === 'ball_hit') {
+      return;
+    }
+    this.countdownTimer = 0;
+    this.warmUpPending = true;
+    this.bowlNextBall(true);
+  }
+
+  /** Player-started 3-2-1 bowling countdown (never auto-runs unprompted!). */
+  startBowlCountdown(): void {
+    if (this.phase === 'bowler_runup' || this.phase === 'ball_in_flight' || this.phase === 'ball_hit') {
+      return;
+    }
+    this.countdownTimer = 3.0;
+    this.lastShownCountdownInt = 3;
+    this.lastCallout = '';
+    this.lastCalloutKind = 'neutral';
+    this.emitUi();
+  }
+
+  cancelBowlCountdown(): void {
+    this.countdownTimer = 0;
+    this.lastShownCountdownInt = 0;
+    this.emitUi();
+  }
+
+  /**
+   * Maps a normalized 2D input vector (from Webcam swing OR Swipe drag) + live ball
+   * line/length + LOFTED toggle deterministically into a cricket shot!
+   * dirX: -1 (leg side / left) .. +1 (off side / right)
+   * dirY: -1 (forward / down pitch) .. +1 (back / upward pull/hook/duck)
+   */
+  resolveDirectionalShot(dirX: number, dirY: number, loftedOverride?: boolean): BattingShotType {
+    const isLofted = loftedOverride ?? this.loftedMode;
+    const mag = Math.hypot(dirX, dirY);
+    if (mag < 0.16) return 'defensive';
+
+    const nx = dirX / mag;
+    const ny = dirY / mag;
+    const ball = this.physics.position;
+    const shortBall = this.currentDelivery ? this.currentDelivery.bounceTarget.z < 1.2 : false;
+    const veryShort = this.currentDelivery ? this.currentDelivery.bounceTarget.z < -0.6 : false;
+
+    // Strong downward/evasive gesture on bouncer -> duck; tiny vertical raise -> leave
+    if (veryShort && ny > 0.72 && Math.abs(nx) < 0.35 && ball.y > 1.25) {
+      return 'duck';
+    }
+    if (ny > 0.86 && Math.abs(nx) < 0.25 && mag < 0.42) {
+      return 'leave';
+    }
+
+    // Off-side shots (nx > 0.28)
+    if (nx > 0.28) {
+      if (ny < -0.35) return isLofted ? 'lofted_cover' : 'cover_drive';
+      if (ny > 0.25 || shortBall) return 'cut_shot';
+      return isLofted ? 'lofted_cover' : 'cover_drive';
+    }
+    // Leg-side shots (nx < -0.28)
+    if (nx < -0.28) {
+      if (shortBall && ny > 0.35) return 'hook_shot';
+      if (shortBall) return 'pull_shot';
+      if (ny < -0.35) return 'on_drive';
+      return this.currentDelivery?.preset.style === 'spin' ? 'sweep' : 'pull_shot';
+    }
+    // Straight corridor
+    return isLofted ? 'lofted_drive' : 'straight_drive';
+  }
+
+  playDirectedShot(
+    dirX: number,
+    dirY: number,
+    speedNorm = 0.85,
+    loftedOverride?: boolean,
+  ): BattingShotType {
+    const shot = this.resolveDirectionalShot(dirX, dirY, loftedOverride);
+    const speedMult = THREE.MathUtils.clamp(0.62 + speedNorm * 0.7, 0.62, 1.32);
+    this.playShot(shot, speedMult);
+    return shot;
+  }
+
   startMatch(): void {
     this.replay.stopReplay();
     this.bowlingAi.reset();
     this.commentary.clear();
     this.lastBatterMilestone50.clear();
     this.lastBatterMilestone100.clear();
+    this.warmUpPending = true;
+    this.warmUpActive = false;
+    this.warmUpDone = false;
+    this.countdownTimer = 0;
+    this.lastShotTelemetry = null;
     this.syncRealPlayersToMatch();
     this.match.startMatch();
     this.resetBallToIdle();
     const snap = this.match.getSnapshot();
     this.commentary.emit('match_start', { bowler: snap.bowlerName, overTag: snap.oversText });
+    this.lastCallout = 'READY · WARM-UP OR BOWL';
+    this.lastCalloutKind = 'good';
     this.hooks.onScoreChanged(snap);
     this.emitUi();
-    this.bowlNextBall();
   }
 
   startSecondInnings(): void {
     this.match.startSecondInnings(true);
     this.syncRealPlayersToMatch();
     this.resetBallToIdle();
+    this.countdownTimer = 0;
     const snap = this.match.getSnapshot();
     this.commentary.emit('innings_break', {
       summary: `Innings ${snap.innings} begins${snap.targetRuns ? ` · Target ${snap.targetRuns}` : ''}`,
       overTag: snap.oversText,
     });
     this.hooks.onScoreChanged(snap);
-    this.lastCallout = `INNINGS ${snap.innings} · PLAY`;
+    this.lastCallout = `INNINGS ${snap.innings} · PRESS BOWL`;
     this.lastCalloutKind = 'good';
     this.emitUi();
-    this.bowlNextBall();
   }
 
   private clearTrail(): void {
@@ -422,12 +603,15 @@ export class GameplayController {
     this.lastTimingGrade = null;
     this.ballHandle.group.visible = false;
     this.bounceRingMat.opacity = 0;
+    this.timingRingMat.opacity = 0;
+    this.countdownTimer = 0;
     this.clearTrail();
     this.hooks.resetStumps();
     this.hooks.resetBowlerPosition();
   }
 
-  bowlNextBall(): void {
+  bowlNextBall(asWarmUp = false): void {
+    this.countdownTimer = 0;
     const snap = this.match.getSnapshot();
     if (snap.status === 'ready') {
       this.match.startMatch();
@@ -442,6 +626,11 @@ export class GameplayController {
       return;
     }
 
+    this.warmUpActive = asWarmUp;
+    if (!asWarmUp && this.warmUpPending) {
+      this.warmUpPending = false;
+    }
+
     this.hooks.resetStumps();
     this.clearTrail();
     this.debugOverlay.clearContact();
@@ -451,8 +640,9 @@ export class GameplayController {
     this.lastStrikeWasLofted = false;
     this.maxHitHeightY = 0;
     this.lastTimingGrade = null;
-    this.lastCallout = '';
-    this.lastCalloutKind = 'neutral';
+    this.chosenShotDirDeg = null;
+    this.lastCallout = asWarmUp ? 'WARM-UP BALL' : '';
+    this.lastCalloutKind = asWarmUp ? 'good' : 'neutral';
     this.releaseTriggered = false;
     this.syncRealPlayersToMatch();
 
@@ -525,11 +715,39 @@ export class GameplayController {
     this.emitUi();
   }
 
-  playShot(shot: BattingShotType): void {
+  playShot(rawShot: BattingShotType, swingSpeedMultiplier = 1.0): void {
+    // Honour LOFTED toggle cleanly for straight & cover drives!
+    let shot: BattingShotType = rawShot;
+    if (this.loftedMode) {
+      if (rawShot === 'straight_drive') shot = 'lofted_drive';
+      else if (rawShot === 'cover_drive') shot = 'lofted_cover';
+    }
+
+    // Update Field-Map shot direction arrow immediately!
+    this.chosenShotDirDeg = SHOT_DIR_DEG[shot];
+
     // Always trigger the realistic batsman stroke animation immediately for responsiveness!
     this.hooks.triggerBatterShot(SHOT_TO_ANIM[shot]);
 
     if (this.phase !== 'ball_in_flight' || this.shotAttemptedThisBall) {
+      return;
+    }
+
+    if (shot === 'leave' || shot === 'duck') {
+      this.shotAttemptedThisBall = true;
+      this.lastTimingGrade = 'GOOD';
+      this.lastCallout = shot === 'duck' ? 'DUCKED SAFELY' : 'LEFT ALONE';
+      this.lastCalloutKind = 'good';
+      this.lastShotTelemetry = {
+        shotName: SHOT_DISPLAY_NAMES[shot],
+        distanceM: 0,
+        swingSpeedKmh: 0,
+        exitSpeedKmh: 0,
+        timingGrade: 'GOOD',
+        resultLabel: shot === 'duck' ? 'Evaded bouncer' : 'Left outside stumps',
+        warmUp: this.warmUpActive,
+      };
+      this.emitUi();
       return;
     }
 
@@ -551,6 +769,7 @@ export class GameplayController {
         technique: batterProfile.technique,
         defense: batterProfile.defense,
       },
+      swingSpeedMultiplier,
     );
     this.debugOverlay.showContact(contact);
 
@@ -561,13 +780,23 @@ export class GameplayController {
           ? 'VERY EARLY · MISS!'
           : contact.grade === 'VERY_LATE'
             ? 'VERY LATE · MISS!'
-            : 'SWING & MISS!';
+            : 'MISSED!';
       this.lastCalloutKind = 'neutral';
+      this.lastShotTelemetry = {
+        shotName: SHOT_DISPLAY_NAMES[shot],
+        distanceM: 0,
+        swingSpeedKmh: contact.swingSpeedKmh,
+        exitSpeedKmh: 0,
+        timingGrade: 'MISS',
+        resultLabel: contact.grade === 'VERY_EARLY' ? 'Early swing' : 'Late / missed',
+        warmUp: this.warmUpActive,
+      };
       this.emitUi();
       return;
     }
 
     // Apply physical post-contact ball velocity computed from swept OBB collision!
+    this.contactOriginPos.copy(contact.contactPoint);
     this.physics.velocity.copy(contact.exitVelocity);
     this.physics.wasHitByBat = true;
     this.physics.hasBouncedSinceHit = false;
@@ -584,8 +813,18 @@ export class GameplayController {
           ? 'LATE'
           : contact.grade;
     this.lastTimingGrade = mappedGrade;
+    this.lastShotTelemetry = {
+      shotName: SHOT_DISPLAY_NAMES[shot],
+      distanceM: 0,
+      swingSpeedKmh: contact.swingSpeedKmh,
+      exitSpeedKmh: contact.exitSpeedKmh,
+      timingGrade: mappedGrade,
+      resultLabel: contact.isEdge ? contact.contactKind.replace('_', ' ') : 'In play…',
+      warmUp: this.warmUpActive,
+    };
     this.sfx.playBatHit(contact.powerScalar);
     this.bounceRingMat.opacity = 0;
+    this.timingRingMat.opacity = 0;
 
     // Visual impact flash at real swept contact point
     this.impactFlash.position.copy(contact.contactPoint);
@@ -625,6 +864,30 @@ export class GameplayController {
     this.phase = 'result';
     this.phaseTimer = 0;
     this.bounceRingMat.opacity = 0;
+    this.timingRingMat.opacity = 0;
+
+    // Update shot distance & result in telemetry from REAL Euclidean physics travel!
+    if (this.lastShotTelemetry && this.physics.wasHitByBat) {
+      const dist = Math.hypot(
+        this.physics.position.x - this.contactOriginPos.x,
+        this.physics.position.z - this.contactOriginPos.z,
+      );
+      this.lastShotTelemetry = {
+        ...this.lastShotTelemetry,
+        distanceM: Math.round(dist * 10) / 10,
+        resultLabel: this.warmUpActive ? `WARM-UP · ${rec.label}` : rec.label,
+      };
+    }
+
+    if (this.warmUpActive) {
+      this.warmUpActive = false;
+      this.warmUpDone = true;
+      this.lastCallout = `WARM-UP · ${rec.label}`;
+      this.lastCalloutKind = rec.kind === 'six' ? 'six' : rec.kind === 'four' ? 'four' : 'good';
+      this.emitUi();
+      return;
+    }
+
     this.lastCallout = rec.label;
 
     if (rec.kind === 'six') {
@@ -727,6 +990,21 @@ export class GameplayController {
       return;
     }
 
+    // Player-started "Bowling in 3 / 2 / 1" countdown (never auto-runs unprompted!)
+    if (this.countdownTimer > 0 && this.phase !== 'bowler_runup' && this.phase !== 'ball_in_flight' && this.phase !== 'ball_hit') {
+      this.countdownTimer = Math.max(0, this.countdownTimer - dt);
+      const secInt = Math.ceil(this.countdownTimer);
+      if (secInt !== this.lastShownCountdownInt && secInt > 0) {
+        this.lastShownCountdownInt = secInt;
+        this.emitUi();
+      }
+      if (this.countdownTimer <= 0) {
+        this.lastShownCountdownInt = 0;
+        this.bowlNextBall(false);
+      }
+      return;
+    }
+
     // Fade bat-ball impact flash
     if (this.impactFlashTimer > 0) {
       this.impactFlashTimer = Math.max(0, this.impactFlashTimer - dt);
@@ -805,6 +1083,26 @@ export class GameplayController {
       }
 
       this.ballHandle.group.position.copy(this.physics.position);
+      // Animate closing 3D timing ring over popping crease during ball flight!
+      if (this.phase === 'ball_in_flight') {
+        const tp = THREE.MathUtils.clamp(
+          (this.physics.position.z - BOWLER_RELEASE_Z) / (7.95 - BOWLER_RELEASE_Z),
+          0,
+          1,
+        );
+        const ringScale = THREE.MathUtils.lerp(4.6, 0.85, tp);
+        this.timingRing.position.set(
+          this.physics.position.x * 0.35,
+          PITCH_SURFACE_Y + 0.015,
+          7.95,
+        );
+        this.timingRing.scale.setScalar(ringScale);
+        const inSweetSpot = tp >= 0.78 && tp <= 0.98;
+        this.timingRingMat.color.set(inSweetSpot ? '#bef239' : tp > 0.98 ? '#fb7185' : '#38bdf8');
+        this.timingRingMat.opacity = inSweetSpot ? 0.92 : 0.62;
+      } else {
+        this.timingRingMat.opacity = 0;
+      }
       this.ballHandle.group.rotateOnAxis(
         this.physics.spinAxis,
         this.physics.spinSpeedRad * Math.min(dt, 0.05),
@@ -835,7 +1133,9 @@ export class GameplayController {
         this.sfx.playWicket();
         this.hooks.triggerStumpsShatter();
         this.hooks.triggerKeeperCatch();
-        const rec = this.match.recordWicket('BOWLED!', this.currentDelivery?.isNoBall);
+        const rec = this.warmUpActive
+          ? ({ kind: 'wicket', runs: 0, label: 'BOWLED!' } as BallEventRecord)
+          : this.match.recordWicket('BOWLED!', this.currentDelivery?.isNoBall);
         this.resolveEvent(rec);
         return;
       }
@@ -843,7 +1143,9 @@ export class GameplayController {
       if (events.crossedBoundary) {
         this.ballHitToBoundary = true;
         const isSix = !this.physics.hasBouncedSinceHit;
-        const rec = this.match.recordRuns(isSix ? 6 : 4, this.currentDelivery?.isNoBall);
+        const rec = this.warmUpActive
+          ? ({ kind: isSix ? 'six' : 'four', runs: isSix ? 6 : 4, label: isSix ? 'SIX!' : 'FOUR!' } as BallEventRecord)
+          : this.match.recordRuns(isSix ? 6 : 4, this.currentDelivery?.isNoBall);
         this.resolveEvent(rec);
         return;
       }
@@ -859,11 +1161,13 @@ export class GameplayController {
         const strikerRec = squadManager.getActiveOnPitchInfo().striker;
         const isLeftHanded = Boolean(strikerRec && /left/i.test(strikerRec.battingStyle));
         const isWide = this.physics.isDeliveryWide(isLeftHanded);
-        const rec = this.currentDelivery?.isNoBall
-          ? this.match.recordNoBall(0)
-          : isWide
-            ? this.match.recordWide()
-            : this.match.recordRuns(0, false);
+        const rec = this.warmUpActive
+          ? ({ kind: isWide ? 'wide' : 'dot', runs: 0, label: isWide ? 'WIDE' : 'DOT BALL' } as BallEventRecord)
+          : this.currentDelivery?.isNoBall
+            ? this.match.recordNoBall(0)
+            : isWide
+              ? this.match.recordWide()
+              : this.match.recordRuns(0, false);
         this.resolveEvent(rec);
         return;
       }
@@ -884,7 +1188,10 @@ export class GameplayController {
             fldProfile,
             DIFFICULTY_PRESETS[this.difficulty],
           );
-          if (fld.caught) {
+          if (this.warmUpActive) {
+            const label = fld.caught ? `CAUGHT (${fld.nearestRole})!` : fld.runs === 0 ? 'DOT BALL' : `${fld.runs} RUN${fld.runs > 1 ? 'S' : ''}`;
+            this.resolveEvent({ kind: fld.caught ? 'wicket' : fld.runs > 0 ? 'runs' : 'dot', runs: fld.runs, label } as BallEventRecord);
+          } else if (fld.caught) {
             this.sfx.playWicket();
             const rec = this.match.recordWicket(`CAUGHT (${fld.nearestRole})!`, this.currentDelivery?.isNoBall);
             this.resolveEvent(rec);
@@ -946,6 +1253,12 @@ export class GameplayController {
       speedKmh: this.currentDelivery ? Math.round(this.currentDelivery.speedKmh) : 0,
       timingProgress: prog,
       timingGrade: this.lastTimingGrade,
+      countdownSeconds: this.countdownTimer > 0 ? Math.ceil(this.countdownTimer) : 0,
+      loftedMode: this.loftedMode,
+      warmUpActive: this.warmUpActive,
+      warmUpDone: this.warmUpDone,
+      chosenShotDirDeg: this.chosenShotDirDeg,
+      lastShotTelemetry: this.lastShotTelemetry,
       calloutText: this.lastCallout,
       calloutKind: this.lastCalloutKind,
       score: this.match.getSnapshot(),
@@ -971,6 +1284,8 @@ export class GameplayController {
     (this.trailLine.material as THREE.Material).dispose();
     this.bounceRing.geometry.dispose();
     this.bounceRingMat.dispose();
+    this.timingRing.geometry.dispose();
+    this.timingRingMat.dispose();
     this.impactFlash.geometry.dispose();
     this.impactFlashMat.dispose();
   }

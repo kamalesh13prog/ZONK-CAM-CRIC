@@ -745,6 +745,38 @@ const IK_CLIP_SPECS: Record<CricketAnimationState, IKClipSpec> = {
     ],
   },
 
+  duck: {
+    duration: 1.15,
+    keyframes: [
+      mergeKF(STANCE_BASE, 0.0),
+      mergeKF(STANCE_BASE, 0.34, {
+        hipPos: [-0.06, -0.34, -0.06],
+        hipYaw: 0.0,
+        spineRot: [0.48, -0.04, 0.04],
+        chestRot: [0.64, -0.08, 0.06],
+        headLookWorld: [0.95, -0.22, 0.32],
+        leftFoot: [0.24, REST_FOOT_Y, 0.06],
+        rightFoot: [-0.26, REST_FOOT_Y, -0.08],
+        batGripTop: [-0.08, 0.78, 0.16],
+        batShaftDir: [-0.66, -0.7, -0.26],
+        batFaceNormal: [0.68, -0.68, 0.26],
+      }),
+      mergeKF(STANCE_BASE, 0.72, {
+        hipPos: [-0.05, -0.32, -0.05],
+        hipYaw: 0.02,
+        spineRot: [0.44, -0.02, 0.03],
+        chestRot: [0.58, -0.05, 0.04],
+        headLookWorld: [0.98, -0.18, 0.28],
+        leftFoot: [0.23, REST_FOOT_Y, 0.06],
+        rightFoot: [-0.25, REST_FOOT_Y, -0.08],
+        batGripTop: [-0.06, 0.82, 0.18],
+        batShaftDir: [-0.58, -0.78, -0.24],
+        batFaceNormal: [0.74, -0.62, 0.24],
+      }),
+      mergeKF(STANCE_BASE, 1.15),
+    ],
+  },
+
   lofted_shot: {
     duration: 1.4,
     keyframes: [

@@ -40,6 +40,7 @@ export type CricketAnimationState =
   | 'batting'
   | 'front_foot_defence'
   | 'back_foot_defence'
+  | 'duck'
   | 'cover_drive'
   | 'straight_drive'
   | 'pull_shot'
@@ -68,6 +69,7 @@ export const CRICKET_ANIMATION_STATES: ReadonlyArray<{
   { id: 'run', label: 'Running', loop: true },
   { id: 'front_foot_defence', label: 'Front Foot Defence', loop: false },
   { id: 'back_foot_defence', label: 'Back Foot Defence', loop: false },
+  { id: 'duck', label: 'Duck / Evade', loop: false },
   { id: 'cover_drive', label: 'Cover Drive', loop: false },
   { id: 'straight_drive', label: 'Straight Drive', loop: false },
   { id: 'pull_shot', label: 'Pull Shot', loop: false },
