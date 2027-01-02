@@ -65,31 +65,32 @@ const PREF_STORAGE_KEY = 'renderer-preference-v2';
 
 const CAMERA_PRESETS: Record<StadiumCameraView, CameraPresetPose> = {
   field: {
-    // Low broadcast behind-the-batter camera looking straight down the pitch toward pavilion & sight screen
-    position: new THREE.Vector3(0.18, 2.85, 15.6),
-    target: new THREE.Vector3(0.0, 2.4, -30.0),
+    // Elevated broadcast behind-the-batter camera keeping striker feet & contact shadow clear of bottom HUD
+    position: new THREE.Vector3(0.55, 4.15, 20.6),
+    target: new THREE.Vector3(0.0, 0.15, -18.0),
   },
   overview: {
-    position: new THREE.Vector3(104, 72, 138),
-    target: new THREE.Vector3(0, 5, -4),
+    // High side-diagonal inside upper bowl rim (clears roof canopy & all 4 corner floodlight towers)
+    position: new THREE.Vector3(62, 26.5, 16),
+    target: new THREE.Vector3(0.0, 0.5, -2.0),
   },
   pavilion: {
     position: new THREE.Vector3(0, 16.5, -76),
     target: new THREE.Vector3(0, 1.6, 10),
   },
   bowler: {
-    position: new THREE.Vector3(0, 2.5, -23.5),
-    target: new THREE.Vector3(0, 1.1, 12),
+    position: new THREE.Vector3(-0.35, 2.35, -22.8),
+    target: new THREE.Vector3(0.0, 1.05, 10.5),
   },
   player: {
-    // Tight close-up inspection framing the striker crease (orbit 360° around target)
-    position: new THREE.Vector3(1.55, 1.55, 6.25),
-    target: new THREE.Vector3(-0.36, 1.12, 8.75),
+    // Tight close-up framing striker head-to-toe including shoes & contact shadow above bottom HUD
+    position: new THREE.Vector3(1.95, 1.52, 5.55),
+    target: new THREE.Vector3(-0.36, 0.72, 8.75),
   },
   batsman: {
-    // Over-the-shoulder batsman eye-line looking straight down the pitch at the bowler
-    position: new THREE.Vector3(-0.62, 1.82, 11.4),
-    target: new THREE.Vector3(-0.1, 1.1, -12.0),
+    // Over-the-shoulder batsman eye-line showing bat blade, grip and incoming bowler above bottom HUD
+    position: new THREE.Vector3(-0.52, 1.9, 11.9),
+    target: new THREE.Vector3(0.0, 0.35, -10.5),
   },
   ball_track: {
     // Dynamic ball-tracking broadcast camera (follows live ball position in loop)

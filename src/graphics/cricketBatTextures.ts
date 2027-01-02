@@ -130,6 +130,24 @@ export function createWillowBladeTextures(): BatTextureSet {
     }
 
     aCtx.putImageData(aImg, 0, 0);
+    // Original ZONK CAM blade branding sticker (aspect-corrected for 5.2:1 pro willow blade!)
+    aCtx.save();
+    aCtx.translate(256, 420);
+    aCtx.rotate(-Math.PI / 2);
+    // Blade width maps to 512px (0.108m) and height to 1024px (0.562m), so vertical text
+    // needs vertical stretchcompensation (scaleX along blade height = 0.44, scaleY across width = 1.0)
+    aCtx.scale(0.62, 1.45);
+    aCtx.fillStyle = '#0b1b2d';
+    aCtx.fillRect(-195, -56, 390, 112);
+    aCtx.fillStyle = '#10b981';
+    aCtx.fillRect(-195, -56, 390, 12);
+    aCtx.fillRect(-195, 44, 390, 12);
+    aCtx.fillStyle = '#bef239';
+    aCtx.font = '900 82px "Segoe UI", system-ui, sans-serif';
+    aCtx.textAlign = 'center';
+    aCtx.textBaseline = 'middle';
+    aCtx.fillText('ZONK', 0, 4);
+    aCtx.restore();
     nCtx.putImageData(nImg, 0, 0);
     bCtx.putImageData(bImg, 0, 0);
     dCtx.putImageData(dImg, 0, 0);

@@ -74,6 +74,9 @@ export interface GameplayHooks {
   triggerBowlerAction: (style: BowlingStyle) => void;
   setBowlerPositionZ: (z: number, running?: boolean, speedScale?: number) => void;
   resetBowlerPosition: () => void;
+  walkBowlerBackToMark?: () => void;
+  setBowlerBallInHandVisible?: (visible: boolean) => void;
+  updateNonStrikerBackup?: (progress01: number) => void;
   triggerFielderReaction: (ballX?: number, ballZ?: number, isBoundary?: boolean) => void;
   triggerKeeperCatch: () => void;
   updateKeeperTrack?: (ballX: number, isSpin: boolean) => void;
@@ -512,6 +515,7 @@ export class GameplayController {
     );
     this.bounceRingMat.opacity = 0.72;
     this.ballHandle.group.visible = false;
+    this.hooks.setBowlerBallInHandVisible?.(true);
     this.hooks.setBowlerPositionZ(
       this.runupStartZ,
       true,
@@ -740,12 +744,14 @@ export class GameplayController {
       const targetZ = BOWLER_RELEASE_Z - 0.35;
       const curZ = THREE.MathUtils.lerp(this.runupStartZ, targetZ, u);
       this.hooks.setBowlerPositionZ(curZ, false, isPace ? 1.5 : 0.85);
+      this.hooks.updateNonStrikerBackup?.(u);
 
       if (u >= 0.72 && !this.releaseTriggered) {
         this.releaseTriggered = true;
         this.hooks.triggerBowlerAction(this.currentDelivery.preset.style);
       }
       if (u >= 1) {
+        this.hooks.setBowlerBallInHandVisible?.(false);
         this.physics.releaseBall(this.currentDelivery);
         this.ballHandle.group.visible = true;
         this.ballHandle.group.position.copy(this.physics.position);
@@ -904,6 +910,10 @@ export class GameplayController {
 
     if (this.phase === 'result') {
       this.phaseTimer += dt;
+      // Smoothly walk bowler back to mark instead of teleporting between deliveries!
+      if (this.phaseTimer > 0.65 && this.phaseTimer - dt <= 0.65) {
+        this.hooks.walkBowlerBackToMark?.();
+      }
       // Keep ball softly hidden after 1.6s
       if (this.phaseTimer > 1.8 && this.ballHandle.group.visible) {
         this.ballHandle.group.visible = false;

@@ -105,9 +105,9 @@ function buildWillowBladeGeometry(): THREE.BufferGeometry {
       const { x, z } = getCrossSection(t, s);
       positions.push(x, y, z);
 
-      // Continuous wrap UV mapping: front face uses [0..0.5], back face uses [0.5..1.0]
-      // Wait — mirror back face onto [0..1] across width so vertical grain & V-splice center cleanly!
-      const u = s <= 0.5 ? s * 2 : 1 - (s - 0.5) * 2;
+      // Front face (s: 0->0.5, x: -hw->+hw viewed from +Z): u 0->1 left-to-right.
+      // Back spine (s: 0.5->1.0, x: +hw->-hw viewed from -Z): u 0->1 left-to-right (no mirroring!).
+      const u = s <= 0.5 ? s * 2 : (s - 0.5) * 2;
       uvs.push(u, t);
     }
   }

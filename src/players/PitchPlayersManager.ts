@@ -48,6 +48,9 @@ export interface PitchPlayersHandle {
   triggerBowlerAction(style?: 'pace' | 'spin'): void;
   setBowlerPositionZ(z: number, running?: boolean, speedScale?: number): void;
   resetBowlerPosition(): void;
+  walkBowlerBackToMark(): void;
+  setBowlerBallInHandVisible(visible: boolean): void;
+  updateNonStrikerBackup(progress01: number): void;
   triggerFielderReaction(ballX?: number, ballZ?: number, isBoundary?: boolean): void;
   triggerKeeperCatch(): void;
   updateKeeperTrack(ballX: number, isSpin: boolean): void;
@@ -205,7 +208,8 @@ const PITCH_SLOTS: PitchSlotDef[] = [
   },
   {
     id: 'umpire',
-    pos: [0.0, 0.055, -11.45],
+    // Positioned cleanly behind bowler stumps & slightly off middle line so Bowl camera is never blocked!
+    pos: [0.52, 0.055, -12.6],
     rotY: 0,
     defaultState: 'idle',
     malePhysique: 'strong_allrounder',
@@ -225,6 +229,7 @@ interface ActivePlayerEntry {
   jerseyDecal: { group: THREE.Group; dispose(): void } | null;
   defaultBat: CricketBatHandle | null;
   equippedBatObj: THREE.Object3D | null;
+  bowlerBallMesh: THREE.Mesh | null;
   bones: Partial<Record<CanonicalBoneId, THREE.Bone>>;
   targetPos?: THREE.Vector3;
   homePos?: THREE.Vector3;
@@ -320,7 +325,32 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
   let activeUmpireSignal: UmpireSignalKind = 'none';
   let umpireSignalTimer = 0;
   let batterRunTimer = 0;
+  let bowlerWalkingBack = false;
   let syncGeneration = 0;
+
+  // Shared cheap radial contact shadow blob under every player (keeps feet grounded even on LOW!)
+  const shadowCanvas = document.createElement('canvas');
+  shadowCanvas.width = 64;
+  shadowCanvas.height = 64;
+  const sCtx = shadowCanvas.getContext('2d');
+  if (sCtx) {
+    const g = sCtx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    g.addColorStop(0, 'rgba(0,0,0,0.48)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.22)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    sCtx.fillStyle = g;
+    sCtx.fillRect(0, 0, 64, 64);
+  }
+  const contactShadowTex = new THREE.CanvasTexture(shadowCanvas);
+  const contactShadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
+  contactShadowGeo.rotateX(-Math.PI / 2);
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
 
   // Balanced Softbox Key Light illuminating striker without blowing out white pads/pitch
   const softboxKey = new THREE.PointLight('#fff4e3', 12, 22, 1.6);
@@ -346,6 +376,9 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       entry.skeletonHelper.dispose();
     }
     group.remove(entry.root);
+    // Detach shared contact shadow blob BEFORE disposeObject3D so sibling players keep their geometry/material!
+    const sharedBlob = entry.root.getObjectByName(`contact_shadow_${slotId}`);
+    if (sharedBlob) entry.root.remove(sharedBlob);
     disposeObject3D(entry.root);
     activeEntries.delete(slotId);
   };
@@ -642,6 +675,26 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
           group.add(skeletonHelper);
         }
 
+        // Ground contact shadow blob (1 shared geometry + texture across all 14 people!)
+        const blob = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+        blob.position.set(0, 0.012, 0);
+        blob.name = `contact_shadow_${slot.id}`;
+        root.add(blob);
+
+        // Visible ball-in-hand prop on bowler's right hand during run-up (hidden at release!)
+        let bowlerBallMesh: THREE.Mesh | null = null;
+        if (slot.id === 'bowler' && bones.rightHand) {
+          const bGeo = new THREE.SphereGeometry(0.038, 12, 10);
+          const bMat = new THREE.MeshStandardMaterial({
+            color: currentFormat === 'TEST' ? '#b91c1c' : '#f8fafc',
+            roughness: 0.34,
+          });
+          bowlerBallMesh = new THREE.Mesh(bGeo, bMat);
+          bowlerBallMesh.position.set(0, 0.068, 0.025);
+          bowlerBallMesh.visible = false;
+          bones.rightHand.add(bowlerBallMesh);
+        }
+
         group.add(root);
         activeEntries.set(slot.id, {
           slot,
@@ -654,6 +707,7 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
           jerseyDecal,
           defaultBat,
           equippedBatObj,
+          bowlerBallMesh,
           bones,
           isLeftHanded,
           homePos: new THREE.Vector3(root.position.x, root.position.y, root.position.z),
@@ -756,6 +810,11 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     setBowlerPositionZ(z: number, running = false, speedScale = 1.2): void {
       const bowler = activeEntries.get('bowler');
       if (!bowler) return;
+      if (bowlerWalkingBack) {
+        bowlerWalkingBack = false;
+        bowler.root.position.x = bowler.slot.pos[0];
+        bowler.root.rotation.y = bowler.slot.rotY;
+      }
       bowler.root.position.z = z;
       if (running) {
         const animState: CricketAnimationState = speedScale > 1.0 ? 'run' : 'walk';
@@ -767,10 +826,31 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     resetBowlerPosition(): void {
       const bowler = activeEntries.get('bowler');
       if (!bowler) return;
+      bowlerWalkingBack = false;
       bowler.root.position.set(bowler.slot.pos[0], bowler.slot.pos[1], bowler.slot.pos[2]);
+      bowler.root.rotation.y = bowler.slot.rotY;
+      if (bowler.bowlerBallMesh) bowler.bowlerBallMesh.visible = false;
       bowler.anim.setSpeed(1.0);
       bowler.anim.setBaseState('idle');
       bowler.anim.playState('idle', 0.25);
+    },
+    walkBowlerBackToMark(): void {
+      const bowler = activeEntries.get('bowler');
+      if (!bowler) return;
+      bowlerWalkingBack = true;
+      if (bowler.bowlerBallMesh) bowler.bowlerBallMesh.visible = true;
+      bowler.anim.setSpeed(0.9);
+      bowler.anim.playState('walk', 0.22);
+    },
+    setBowlerBallInHandVisible(visible: boolean): void {
+      const bowler = activeEntries.get('bowler');
+      if (bowler?.bowlerBallMesh) bowler.bowlerBallMesh.visible = visible;
+    },
+    updateNonStrikerBackup(progress01: number): void {
+      const ns = activeEntries.get('nonstriker');
+      if (!ns || batterRunTimer > 0) return;
+      const u = THREE.MathUtils.clamp(progress01, 0, 1);
+      ns.root.position.z = THREE.MathUtils.lerp(ns.slot.pos[2], ns.slot.pos[2] + 1.05, u);
     },
     triggerFielderReaction(ballX?: number, ballZ?: number, isBoundary?: boolean): void {
       if (ballX === undefined || ballZ === undefined) {
@@ -833,14 +913,17 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
     applyFieldFormation(formationId: FieldFormationId): void {
       const form = FIELD_FORMATIONS[formationId];
       if (!form) return;
+      const striker = activeEntries.get('striker');
+      const mirrorX = striker?.isLeftHanded ? -1 : 1;
       FIELDER_SLOT_IDS.forEach((slotId, idx) => {
         const entry = activeEntries.get(slotId);
         const spot = form.spots[idx];
         if (!entry || !spot) return;
+        const tx = spot.x * mirrorX;
         if (!entry.targetPos) entry.targetPos = entry.root.position.clone();
         if (!entry.homePos) entry.homePos = entry.root.position.clone();
-        entry.homePos.set(spot.x, 0.0, spot.z);
-        entry.targetPos.set(spot.x, 0.0, spot.z);
+        entry.homePos.set(tx, 0.0, spot.z);
+        entry.targetPos.set(tx, 0.0, spot.z);
         entry.chasePhase = 'idle';
         // Close catching positions use deep crouch ('catching'), others use athletic 'ready_position'
         const isCloseCatcher = /slip|gully|short leg|silly point/i.test(spot.role);
@@ -907,6 +990,28 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       }
     },
     update(_elapsedSeconds: number, dt: number): void {
+      // Smooth non-teleporting bowler walk-back to bowling mark!
+      if (bowlerWalkingBack) {
+        const bowler = activeEntries.get('bowler');
+        if (bowler) {
+          const dx = bowler.slot.pos[0] - bowler.root.position.x;
+          const dz = bowler.slot.pos[2] - bowler.root.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.18) {
+            const step = Math.min(dist, dt * 3.4);
+            bowler.root.position.x += (dx / dist) * step;
+            bowler.root.position.z += (dz / dist) * step;
+            bowler.root.rotation.y = Math.atan2(dx, dz);
+          } else {
+            bowlerWalkingBack = false;
+            bowler.root.position.set(bowler.slot.pos[0], bowler.slot.pos[1], bowler.slot.pos[2]);
+            bowler.root.rotation.y = bowler.slot.rotY;
+            bowler.anim.setSpeed(1.0);
+            bowler.anim.playState('idle', 0.22);
+          }
+        }
+      }
+
       // Coordinated running between wickets along parallel non-colliding lanes!
       if (batterRunTimer > 0) {
         batterRunTimer = Math.max(0, batterRunTimer - dt);
@@ -1006,6 +1111,9 @@ export function buildPitchPlayers(initialFormat: MatchFormat = 'T20'): PitchPlay
       for (const slotId of Array.from(activeEntries.keys())) {
         removeEntry(slotId);
       }
+      contactShadowGeo.dispose();
+      contactShadowMat.dispose();
+      contactShadowTex.dispose();
       parsedAssetCache.clear();
       inFlightLoads.clear();
     },

@@ -39,9 +39,7 @@
       "fielder_midon": "static_player_indian_rigged",
       "umpire": "static_player_indian_rigged"
     },
-    "equipment": {
-      "bat": "static_equipment_mrf_bat"
-    },
+    "equipment": {},
     "stadium": {},
     "environment": {},
     "teams": {
